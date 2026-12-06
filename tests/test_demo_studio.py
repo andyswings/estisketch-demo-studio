@@ -1,0 +1,395 @@
+"""Headless unit and integration tests for EstiSketch Demo Studio."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import cairo
+import pytest
+
+from EstiSketch.Canvas.compass import draw_north_arrow
+from EstiSketch.Canvas.project_reset import reset_canvas_content
+from EstiSketch.Canvas.utils import generate_identifier
+from EstiSketch.components import Door, Fixture, Layer, Level, Room, Wall, Window
+from EstiSketch.plugins.api import PluginContext
+from EstiSketch.plugins.manager import PluginManager
+
+from estisketch_demo_studio import replay
+
+
+ESTISKETCH_ROOT = Path(__file__).resolve().parents[2] / "EstiSketch"
+FARMHOUSE_ESK = ESTISKETCH_ROOT / "qa_test_plans" / "15_t_shaped_farmhouse_porch.esk"
+COLONIAL_ESK = ESTISKETCH_ROOT / "examples" / "demo_houses" / "simple_two_story_colonial.esk"
+
+
+def test_discover_and_load_demo_plans() -> None:
+    """Out-of-repo plan discovery and loading resolve sibling EstiSketch plans."""
+    plans = replay.discover_demo_plans()
+    assert len(plans) >= 2
+    names = {path.name for _, path in plans}
+    assert "simple_two_story_colonial.esk" in names
+    assert "15_t_shaped_farmhouse_porch.esk" in names
+
+    for esk_path, exp_walls, exp_rooms, exp_roofs in (
+        (FARMHOUSE_ESK, 12, 6, 1),
+        (COLONIAL_ESK, 24, 9, 2),
+    ):
+        snap = replay.load_demo_snapshot(esk_path)
+        assert sum(len(ws) for ws in snap.wall_sets) == exp_walls
+        assert len(snap.rooms) == exp_rooms
+        assert len(snap.roofs) == exp_roofs
+
+        cfg = replay.DemoReplayConfig(
+            act1_target_sec=35.5,
+            act2_target_sec=21.0,
+            act3_target_sec=9.0,
+        )
+        choreo = replay.build_demo_choreography(snap, cfg)
+        assert choreo.act1_duration == pytest.approx(35.5, abs=0.05)
+        assert choreo.act2_duration == pytest.approx(21.0, abs=0.05)
+        assert choreo.act3_duration == pytest.approx(9.0, abs=0.05)
+
+
+def test_order_walls_into_chains_stitches_and_tracks_reversal() -> None:
+    """Disconnected/reversed segments stitch into continuous head-to-tail loops."""
+    w0 = Wall((0.0, 0.0), (120.0, 0.0), 5.5, 96.0, exterior_wall=True, identifier="w0")
+    w1 = Wall((120.0, 96.0), (120.0, 0.0), 5.5, 96.0, exterior_wall=True, identifier="w1")
+    w2 = Wall((120.0, 96.0), (0.0, 96.0), 5.5, 96.0, exterior_wall=True, identifier="w2")
+    w3 = Wall((0.0, 96.0), (0.0, 0.0), 5.5, 96.0, exterior_wall=True, identifier="w3")
+
+    chains = replay.order_walls_into_chains([w2, w0, w3, w1])
+    assert len(chains) == 1
+    chain = chains[0]
+    assert len(chain) == 4
+    for idx in range(len(chain) - 1):
+        assert chain[idx].end == pytest.approx(chain[idx + 1].start)
+    assert chain[-1].end == pytest.approx(chain[0].start)
+    rev_flags = {seg.source_wall.identifier: seg.reversed_from_source for seg in chain}
+    assert rev_flags["w1"] is True
+    assert rev_flags["w0"] is False
+
+
+class _HeadlessCanvasStub:
+    """Minimal headless canvas supporting Act 1 and jump-to-Act execution."""
+
+    def __init__(self) -> None:
+        self.config = SimpleNamespace(
+            PIXELS_PER_INCH=2.0,
+            WINDOW_WIDTH=1200,
+            WINDOW_HEIGHT=800,
+            DEFAULT_WALL_WIDTH=5.5,
+            DEFAULT_WALL_HEIGHT=96.0,
+            WALL_NEAR_FOOT_BEHAVIOR="prompt",
+            WALL_AUTO_SNAP_NEAR_FOOT=True,
+            WALL_QUANTIZE_INCH=0.25,
+        )
+        self.Wall = Wall
+        self.Room = Room
+        self.FloorOpening = object
+        self.Fixture = Fixture
+        self.Text = object
+        self.Dimension = object
+        self.DimensionChain = object
+        self.LeaderCallout = object
+        self.Circle = object
+        self.Arc = object
+
+        self.zoom = 1.0
+        self.offset_x = 80.0
+        self.offset_y = 80.0
+        self.existing_ids: list[str] = []
+        self.levels: list[Level] = [Level(id="level_0", name="Level 1", elevation=0.0)]
+        self.layers: list[Layer] = [
+            Layer(id="layer_0", name="Layer 0", visible=True, locked=False, level_id="level_0")
+        ]
+        self.active_level_id = "level_0"
+        self.active_layer_id = "layer_0"
+        self.show_all_levels = False
+        self.ghost_level_id: str | None = None
+        self.cut_lower_ceiling_under_stairs = False
+        self.north_angle = 0.0
+        self.tool_mode: str | None = "pointer"
+        self.snap_type = "none"
+        self.alignment_candidate = None
+        self.raw_current_end = None
+
+        self.wall_sets: list[list[Wall]] = []
+        self.walls: list[Wall] = []
+        self.current_wall: Wall | None = None
+        self.drawing_wall = False
+        self.rooms: list[Room] = []
+        self.current_room_points: list[tuple[float, float]] = []
+        self.floor_openings: list[object] = []
+        self.fixtures: list[Fixture] = []
+        self.doors: list[tuple[Wall, Door, float]] = []
+        self.windows: list[tuple[Wall, Window, float]] = []
+        self.texts: list[object] = []
+        self.dimensions: list[object] = []
+        self.dimension_chains: list[object] = []
+        self.leader_callouts: list[object] = []
+        self.polyline_sets: list[list[object]] = []
+        self.circles: list[object] = []
+        self.arcs: list[object] = []
+        self.stairs: list[object] = []
+        self.roofs: list[object] = []
+        self.groups: list[object] = []
+        self.custom_assets: list[object] = []
+        self.blueprints: list[object] = []
+        self.selected_items: list[dict[str, object]] = []
+        self.clipboard: list[object] = []
+        self.undo_stack: list[object] = []
+        self.redo_stack: list[object] = []
+        self._roof_edge_markings: dict[str, str] = {}
+        self.active_fixture_type = "base_cabinet"
+        self.active_fixture_rotation = 0.0
+        self.events_emitted: list[str] = []
+
+    def generate_identifier(self, prefix: str, existing: list[str]) -> str:
+        return generate_identifier(prefix, existing)
+
+    def get_width(self) -> int:
+        return 1200
+
+    def get_height(self) -> int:
+        return 800
+
+    def model_to_device(self, x: float, y: float, ppi: float) -> tuple[float, float]:
+        t = self.zoom * ppi
+        return (x * t + self.offset_x, y * t + self.offset_y)
+
+    def device_to_model(self, dx: float, dy: float, ppi: float) -> tuple[float, float]:
+        t = self.zoom * ppi
+        return ((dx - self.offset_x) / t, (dy - self.offset_y) / t)
+
+    def set_active_level(self, level_id: str) -> None:
+        self.active_level_id = level_id
+
+    def set_ghost_level(self, gid: str | None) -> None:
+        self.ghost_level_id = gid
+
+    def get_walls_marked_for_roof(self) -> dict[str, str]:
+        return self._roof_edge_markings
+
+    def clear_roof_markings(self) -> None:
+        self._roof_edge_markings.clear()
+
+    def on_motion(self, _ctrl: object, _x: float, _y: float) -> None:
+        pass
+
+    def on_click(self, _ctrl: object, n_press: int, x: float, y: float) -> None:
+        mx, my = self.device_to_model(x, y, 2.0)
+        if self.tool_mode == "draw_walls":
+            if n_press == 1:
+                if not self.drawing_wall:
+                    self.drawing_wall = True
+                    wid = self.generate_identifier("wall", self.existing_ids)
+                    self.current_wall = Wall((mx, my), (mx, my), 5.5, 96.0, identifier=wid)
+                else:
+                    assert self.current_wall is not None
+                    wid = self.generate_identifier("wall", self.existing_ids)
+                    self.existing_ids.append(wid)
+                    w = Wall(self.current_wall.start, (mx, my), 5.5, 96.0, identifier=wid)
+                    self.walls.append(w)
+                    self.current_wall.start = (mx, my)
+            elif n_press == 2:
+                self.wall_sets.append(self.walls.copy())
+                self.walls = []
+                self.current_wall = None
+                self.drawing_wall = False
+        elif self.tool_mode == "draw_rooms":
+            if n_press == 1:
+                self.current_room_points.append((mx, my))
+            elif n_press == 2:
+                self.finalize_room()
+        elif self.tool_mode == "add_fixture" and n_press == 1:
+            fid = self.generate_identifier("fixture", self.existing_ids)
+            self.existing_ids.append(fid)
+            self.fixtures.append(
+                Fixture(symbol_type=self.active_fixture_type, x=mx, y=my, identifier=fid)
+            )
+
+    def finalize_room(self) -> None:
+        if len(self.current_room_points) >= 3:
+            rid = self.generate_identifier("room", self.existing_ids)
+            self.existing_ids.append(rid)
+            self.rooms.append(
+                Room(list(self.current_room_points), identifier=rid, layer_id=self.active_layer_id)
+            )
+        self.current_room_points = []
+
+    def generate_roof_from_marked_walls(
+        self,
+        pitch_rise: int = 6,
+        pitch_run: int = 12,
+        overhang: float = 12.0,
+        material: str = "asphalt_shingle",
+    ) -> object:
+        return None
+
+    def solve_active_roof(self, _roof: object) -> None:
+        pass
+
+    def save_state(self) -> None:
+        pass
+
+    def emit(self, name: str, *_args: object) -> None:
+        self.events_emitted.append(name)
+
+    def queue_draw(self) -> None:
+        pass
+
+    def update_hint(self, _msg: str) -> None:
+        pass
+
+
+class _HeadlessAppStub:
+    def __init__(self, canvas: _HeadlessCanvasStub) -> None:
+        self.canvas = canvas
+        self.viewport_3d = SimpleNamespace(
+            is_ready_for_camera=lambda: True,
+            sync_from_canvas=lambda: None,
+            demo_reset_camera_preset=lambda _p="iso": True,
+            demo_set_render_style=lambda _s="textured": None,
+            demo_set_auto_hide_roofs=lambda _v: None,
+            demo_set_time_of_day=lambda _h: None,
+            demo_step_camera=lambda **_kw: True,
+            demo_set_dollhouse_level=lambda _l: None,
+            demo_set_roofs_visible=lambda _v: None,
+            demo_set_hud_message=lambda _m: None,
+        )
+        self.current_filepath: str | None = None
+        self._project_display_name: str | None = None
+        self._demo_mode_active: bool = False
+        self.properties_dock = None
+        self.view_mode = "2d"
+
+    def clear_canvas_and_reset(self) -> None:
+        reset_canvas_content(self.canvas)
+
+    def set_view_mode(self, mode: str) -> None:
+        self.view_mode = mode
+
+    def _update_window_title(self) -> None:
+        pass
+
+    def select_tool_for_demo(self, tool_name: str) -> None:
+        self.canvas.tool_mode = tool_name
+
+    def quit(self) -> None:
+        pass
+
+
+def test_headless_act1_and_jump_to_act() -> None:
+    """Act 1 execution and jump_to_act(2/3) build full geometry cleanly."""
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    seen_states: list[replay.DemoProgressState] = []
+    ctrl = replay.DemoReplayController(
+        app,
+        FARMHOUSE_ESK,
+        speed=1.0,
+        on_state_changed=seen_states.append,
+    )
+    ctrl._prepare_workspace()
+    assert app._demo_mode_active is True
+    assert canvas.config.WALL_NEAR_FOOT_BEHAVIOR == "auto"
+
+    for step in ctrl.choreography.steps:
+        if step.act != 1:
+            continue
+        ctrl._begin_step(step)
+        ctrl._update_step(step, 0.5, 0.016)
+        ctrl._update_step(step, 1.0, 0.016)
+        ctrl._end_step(step)
+
+    assert sum(len(ws) for ws in canvas.wall_sets) == 12
+    assert len(canvas.doors) == 5
+    assert len(canvas.windows) == 3
+    assert len(canvas.rooms) == 6
+    assert len(canvas.fixtures) == 21
+    assert len(canvas.roofs) == 1
+
+    ctrl._cleanup_ui_hooks()
+    assert app._demo_mode_active is False
+    assert canvas.config.WALL_NEAR_FOOT_BEHAVIOR == "prompt"
+
+    # Also test jump_to_act(3) fast-building Act 1 and switching to 3D cleanly
+    ctrl2 = replay.DemoReplayController(app, FARMHOUSE_ESK, speed=1.5)
+    ctrl2.jump_to_act(3)
+    try:
+        st = ctrl2.get_progress_state()
+        assert st.running is True
+        assert st.act == 3
+        assert app.view_mode == "3d"
+        assert sum(len(ws) for ws in canvas.wall_sets) == 12
+        assert len(canvas.roofs) == 1
+    finally:
+        ctrl2.abort()
+    assert app._demo_mode_active is False
+
+
+def test_speed_pause_and_cairo_overlay_path_hygiene() -> None:
+    """Verify set_speed, adjust_speed, pause/resume, and zero stray line from compass."""
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    ctrl = replay.DemoReplayController(app, FARMHOUSE_ESK, speed=1.0)
+
+    assert ctrl.set_speed(2.25) == pytest.approx(2.25)
+    assert ctrl.set_speed(10.0) == pytest.approx(4.0)
+    assert ctrl.set_speed(0.05) == pytest.approx(0.25)
+    assert ctrl.set_speed(1.0) == pytest.approx(1.0)
+
+    assert ctrl.toggle_pause() is True
+    assert ctrl.toggle_pause() is False
+    assert ctrl.adjust_speed(+1) == pytest.approx(1.25)
+    assert ctrl.adjust_speed(-1) == pytest.approx(1.0)
+
+    surface = cairo.ImageSurface(cairo.Format.ARGB32, 1000, 600)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.paint()
+
+    draw_north_arrow(cr, 952.0, 64.0, 28.0, 0.0, show_degree_label=True)
+    assert cr.has_current_point() is False
+
+    ctrl._cursor_visible = True
+    ctrl._cursor_model = canvas.device_to_model(300.0, 300.0, 2.0)
+    ctrl._click_pulse_age = 0.05
+    canvas.snap_type = "endpoint"
+
+    cr.move_to(950.0, 60.0)
+    ctrl._draw_canvas_overlay(cr, 1000, 600)
+    surface.flush()
+
+    stride = surface.get_stride()
+    data = surface.get_data()
+    off = 180 * stride + 625 * 4
+    b, g, r = data[off], data[off + 1], data[off + 2]
+    assert (r, g, b) == (255, 255, 255)
+
+
+def test_plugin_manager_loads_symlinked_demo_studio() -> None:
+    """PluginManager discovers and registers estisketch_demo_studio from user plugins dir."""
+    user_plugins = Path.home() / ".config" / "estisketch" / "plugins"
+    if not (user_plugins / "estisketch_demo_studio").exists():
+        pytest.skip("Symlinked estisketch_demo_studio not present in user plugins dir")
+
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    ctx = PluginContext(app=app, window=None, canvas=canvas, config=canvas.config)
+    mgr = PluginManager()
+    discovered = mgr.discover_user_plugins(user_plugins)
+    demo_plugins = [
+        (src, plg)
+        for src, plg in discovered
+        if getattr(getattr(plg, "metadata", None), "plugin_id", "")
+        == "estisketch_demo_studio.demo_studio"
+    ]
+    assert len(demo_plugins) == 1
+    src, plg = demo_plugins[0]
+    assert mgr.register_plugin(plg, ctx, source=src) is True
+    assert any(item.action_name == "demo_studio_open" for item in ctx.menu_items)
+    assert callable(getattr(app, "_demo_studio_launcher", None))
+    mgr.unload_all()
+    assert not hasattr(app, "_demo_studio_launcher")

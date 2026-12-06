@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "estisketch-demo-studio"
+version = "0.1.0"
+description = "Automated 3-act promo demo choreography and floating recorder studio for EstiSketch"
+readme = "README.md"
+authors = [
+    {name = "Andrew Sharon", email = "andrewsharon@gmx.com"},
+]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.entry-points."estisketch.plugins"]
+demo_studio = "estisketch_demo_studio.plugin:create_plugin"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

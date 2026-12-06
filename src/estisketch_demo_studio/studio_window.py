@@ -1,0 +1,556 @@
+"""Floating GTK4 Demo Studio control window for hands-free promo recording."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import time
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gtk  # noqa: E402
+
+from EstiSketch.Dialogs.file_dialogs import open_file_dialog  # noqa: E402
+
+from .replay import (  # noqa: E402
+    ActTimingRecord,
+    DEFAULT_DEMO_REPLAY_PATH,
+    DemoProgressState,
+    DemoReplayConfig,
+    DemoReplayController,
+    TARGET_ACT1_SEC,
+    TARGET_ACT2_SEC,
+    TARGET_ACT3_SEC,
+    discover_demo_plans,
+    format_timestamp,
+    format_timestamp_report,
+    load_demo_snapshot,
+    resolve_demo_plan_path,
+)
+
+_SPEED_PRESETS: tuple[float, ...] = (0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
+
+
+def summarize_plan_file(plan_path: str | Path) -> str:
+    """Return a concise one-line summary of walls, rooms, fixtures, and roofs."""
+    try:
+        snap = load_demo_snapshot(plan_path)
+    except (OSError, ValueError) as exc:
+        return f"Unable to inspect plan: {exc}"
+    n_walls = sum(len(ws) for ws in snap.wall_sets)
+    n_lvls = max(1, len(snap.levels))
+    lvl_txt = f"{n_lvls} level{'s' if n_lvls != 1 else ''}"
+    return (
+        f"{lvl_txt} · {n_walls} walls · {len(snap.rooms)} rooms · "
+        f"{len(snap.doors)}D/{len(snap.windows)}W · "
+        f"{len(snap.fixtures)} fixtures · {len(snap.roofs)} roof"
+        f"{'s' if len(snap.roofs) != 1 else ''}"
+    )
+
+
+class DemoStudioWindow(Gtk.Window):
+    """Independent floating controller window for EstiSketch Demo Studio."""
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        initial_controller: DemoReplayController | None = None,
+        on_closed: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(title="EstiSketch Demo Studio")
+        self.set_default_size(430, 600)
+        self.set_resizable(True)
+
+        self._app = app
+        self._on_closed = on_closed
+        self._controller: DemoReplayController | None = None
+        self._preset_entries: list[tuple[str, Path]] = discover_demo_plans()
+        self._selected_plan_path: Path | None = None
+        self._syncing_controls: bool = False
+        self._last_ui_sync: float = 0.0
+
+        self._build_ui()
+        self._attach_shortcuts()
+        self.connect("close-request", self._on_close_request)
+
+        if initial_controller is not None:
+            self._bind_existing_controller(initial_controller)
+        elif self._preset_entries:
+            self._set_selected_plan(self._preset_entries[0][1])
+        else:
+            try:
+                self._set_selected_plan(resolve_demo_plan_path(DEFAULT_DEMO_REPLAY_PATH))
+            except FileNotFoundError:
+                self._plan_info_label.set_text("Choose an .esk or .xml floor plan to begin.")
+
+    def _build_ui(self) -> None:
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.set_child(scroller)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root.set_margin_start(14)
+        root.set_margin_end(14)
+        root.set_margin_top(12)
+        root.set_margin_bottom(14)
+        scroller.set_child(root)
+
+        header = Gtk.Label()
+        header.set_markup(
+            "<span size='large'><b>EstiSketch Demo Studio</b></span>"
+        )
+        header.set_xalign(0.0)
+        root.append(header)
+
+        subtitle = Gtk.Label(
+            label="Drag this window outside your screen-recorder crop for clean capture."
+        )
+        subtitle.set_xalign(0.0)
+        subtitle.set_wrap(True)
+        subtitle.add_css_class("dim-label")
+        root.append(subtitle)
+
+        root.append(self._build_plan_section())
+        root.append(self._build_transport_section())
+        root.append(self._build_speed_timing_section())
+        root.append(self._build_options_section())
+        root.append(self._build_timestamps_section())
+
+    def _build_plan_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Floor Plan")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        frame.set_child(box)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        labels = [lbl for lbl, _ in self._preset_entries] or ["No bundled plans found"]
+        self._preset_dropdown = Gtk.DropDown(model=Gtk.StringList.new(labels))
+        self._preset_dropdown.set_hexpand(True)
+        self._preset_dropdown.set_sensitive(bool(self._preset_entries))
+        self._preset_dropdown.connect("notify::selected", self._on_preset_selected)
+        row.append(self._preset_dropdown)
+
+        browse_btn = Gtk.Button(label="Browse...")
+        browse_btn.set_tooltip_text("Pick any custom .esk or .xml floor plan")
+        browse_btn.connect("clicked", self._on_browse_clicked)
+        row.append(browse_btn)
+        box.append(row)
+
+        self._plan_path_label = Gtk.Label(label="")
+        self._plan_path_label.set_xalign(0.0)
+        self._plan_path_label.set_ellipsize(3)
+        box.append(self._plan_path_label)
+
+        self._plan_info_label = Gtk.Label(label="")
+        self._plan_info_label.set_xalign(0.0)
+        self._plan_info_label.set_wrap(True)
+        self._plan_info_label.add_css_class("dim-label")
+        box.append(self._plan_info_label)
+
+        return frame
+
+    def _build_transport_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Playback & Progress")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        frame.set_child(box)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_row.set_homogeneous(True)
+
+        self._play_pause_btn = Gtk.Button(label="Play")
+        self._play_pause_btn.add_css_class("suggested-action")
+        self._play_pause_btn.set_tooltip_text("Start or pause/resume playback (Space)")
+        self._play_pause_btn.connect("clicked", self._on_play_pause_clicked)
+        btn_row.append(self._play_pause_btn)
+
+        self._restart_btn = Gtk.Button(label="Restart")
+        self._restart_btn.set_tooltip_text("Restart demo from Act 1 with current settings")
+        self._restart_btn.connect("clicked", self._on_restart_clicked)
+        btn_row.append(self._restart_btn)
+
+        self._stop_btn = Gtk.Button(label="Stop")
+        self._stop_btn.add_css_class("destructive-action")
+        self._stop_btn.set_tooltip_text("Abort demo and restore interactive mode (Esc)")
+        self._stop_btn.connect("clicked", self._on_stop_clicked)
+        self._stop_btn.set_sensitive(False)
+        btn_row.append(self._stop_btn)
+        box.append(btn_row)
+
+        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._phase_label = Gtk.Label(label="Ready")
+        self._phase_label.set_xalign(0.0)
+        self._phase_label.set_hexpand(True)
+        status_row.append(self._phase_label)
+
+        self._clock_label = Gtk.Label(label="00:00.0 / 01:07.3")
+        self._clock_label.add_css_class("monospace")
+        status_row.append(self._clock_label)
+        box.append(status_row)
+
+        self._progress_bar = Gtk.ProgressBar()
+        self._progress_bar.set_fraction(0.0)
+        box.append(self._progress_bar)
+
+        jump_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        jump_row.set_homogeneous(True)
+        for act_num, lbl in (
+            (1, "Jump: Act 1 (2D)"),
+            (2, "Jump: Act 2 (3D)"),
+            (3, "Jump: Act 3 (.glb)"),
+        ):
+            jbtn = Gtk.Button(label=lbl)
+            jbtn.connect("clicked", lambda _b, a=act_num: self._on_jump_to_act(a))
+            jump_row.append(jbtn)
+        box.append(jump_row)
+
+        return frame
+
+    def _build_speed_timing_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Speed & Act Timings")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        frame.set_child(box)
+
+        speed_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        speed_row.append(Gtk.Label(label="Speed:"))
+        self._speed_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.25, 4.0, 0.05
+        )
+        self._speed_scale.set_value(1.0)
+        self._speed_scale.set_draw_value(False)
+        self._speed_scale.set_hexpand(True)
+        self._speed_scale.set_tooltip_text("Adjust playback speed live (Up / Down arrows)")
+        self._speed_scale.connect("value-changed", self._on_speed_scale_changed)
+        speed_row.append(self._speed_scale)
+
+        self._speed_label = Gtk.Label(label="1.00×")
+        self._speed_label.set_width_chars(6)
+        self._speed_label.set_xalign(1.0)
+        speed_row.append(self._speed_label)
+        box.append(speed_row)
+
+        presets_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        presets_row.set_homogeneous(True)
+        for preset in _SPEED_PRESETS:
+            pbtn = Gtk.Button(label=f"{preset:g}×")
+            pbtn.connect("clicked", lambda _b, sp=preset: self._set_speed_value(sp))
+            presets_row.append(pbtn)
+        box.append(presets_row)
+
+        act_grid = Gtk.Grid(column_spacing=8, row_spacing=4)
+        self._act1_spin = self._add_act_spin(
+            act_grid, 0, "Act 1 (2D s):", TARGET_ACT1_SEC, 5.0, 120.0
+        )
+        self._act2_spin = self._add_act_spin(
+            act_grid, 1, "Act 2 (3D s):", TARGET_ACT2_SEC, 5.0, 90.0
+        )
+        self._act3_spin = self._add_act_spin(
+            act_grid, 2, "Act 3 (.glb s):", TARGET_ACT3_SEC, 3.0, 30.0
+        )
+        box.append(act_grid)
+
+        return frame
+
+    @staticmethod
+    def _add_act_spin(
+        grid: Gtk.Grid,
+        col: int,
+        title: str,
+        default: float,
+        low: float,
+        high: float,
+    ) -> Gtk.SpinButton:
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        vbox.set_hexpand(True)
+        lbl = Gtk.Label(label=title)
+        lbl.set_xalign(0.0)
+        lbl.add_css_class("dim-label")
+        vbox.append(lbl)
+        spin = Gtk.SpinButton.new_with_range(low, high, 0.5)
+        spin.set_digits(1)
+        spin.set_value(default)
+        vbox.append(spin)
+        grid.attach(vbox, col, 0, 1, 1)
+        return spin
+
+    def _build_options_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Recording Display Options")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        frame.set_child(box)
+
+        self._cursor_check = Gtk.CheckButton(label="Show Virtual Cursor & Click Ripples")
+        self._cursor_check.set_active(True)
+        self._cursor_check.connect("toggled", self._on_display_option_toggled)
+        box.append(self._cursor_check)
+
+        self._snap_check = Gtk.CheckButton(label="Show Snap Ring & Badges")
+        self._snap_check.set_active(True)
+        self._snap_check.connect("toggled", self._on_display_option_toggled)
+        box.append(self._snap_check)
+
+        self._clean_capture_check = Gtk.CheckButton(
+            label="Clean Capture Mode (hide speed/pause pill on canvas)"
+        )
+        self._clean_capture_check.set_active(True)
+        self._clean_capture_check.connect("toggled", self._on_display_option_toggled)
+        box.append(self._clean_capture_check)
+
+        return frame
+
+    def _build_timestamps_section(self) -> Gtk.Expander:
+        expander = Gtk.Expander(label="Timestamp Breakdown")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(6)
+        expander.set_child(box)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_min_content_height(110)
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+        self._timestamp_view = Gtk.TextView()
+        self._timestamp_view.set_editable(False)
+        self._timestamp_view.set_monospace(True)
+        self._timestamp_view.get_buffer().set_text(
+            "Run a demo to capture exact act timestamps here."
+        )
+        scroll.set_child(self._timestamp_view)
+        box.append(scroll)
+
+        copy_btn = Gtk.Button(label="Copy Timestamps")
+        copy_btn.set_halign(Gtk.Align.END)
+        copy_btn.connect("clicked", self._on_copy_timestamps)
+        box.append(copy_btn)
+
+        self._timestamps_expander = expander
+        return expander
+
+    def _attach_shortcuts(self) -> None:
+        key_ctrl = Gtk.EventControllerKey.new()
+        key_ctrl.connect("key-pressed", self._on_window_key_pressed)
+        self.add_controller(key_ctrl)
+
+    def _on_window_key_pressed(
+        self, _ctrl: object, keyval: int, _keycode: int, _state: object
+    ) -> bool:
+        if keyval == Gdk.KEY_space:
+            self._on_play_pause_clicked(self._play_pause_btn)
+            return True
+        if keyval == Gdk.KEY_Up:
+            if self._controller is not None:
+                self._controller.adjust_speed(+1)
+            else:
+                self._set_speed_value(min(4.0, self._speed_scale.get_value() + 0.25))
+            return True
+        if keyval == Gdk.KEY_Down:
+            if self._controller is not None:
+                self._controller.adjust_speed(-1)
+            else:
+                self._set_speed_value(max(0.25, self._speed_scale.get_value() - 0.25))
+            return True
+        if keyval == Gdk.KEY_Escape:
+            self._on_stop_clicked(self._stop_btn)
+            return True
+        return False
+
+    def _current_config(self) -> DemoReplayConfig:
+        return DemoReplayConfig(
+            act1_target_sec=float(self._act1_spin.get_value()),
+            act2_target_sec=float(self._act2_spin.get_value()),
+            act3_target_sec=float(self._act3_spin.get_value()),
+            show_virtual_cursor=bool(self._cursor_check.get_active()),
+            show_snap_badges=bool(self._snap_check.get_active()),
+            show_canvas_status_pill=not bool(self._clean_capture_check.get_active()),
+        )
+
+    def _set_selected_plan(self, path: Path) -> None:
+        self._selected_plan_path = path.resolve()
+        self._plan_path_label.set_text(self._selected_plan_path.name)
+        self._plan_path_label.set_tooltip_text(str(self._selected_plan_path))
+        self._plan_info_label.set_text(summarize_plan_file(self._selected_plan_path))
+
+    def _on_preset_selected(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
+        idx = int(dropdown.get_selected())
+        if 0 <= idx < len(self._preset_entries):
+            self._set_selected_plan(self._preset_entries[idx][1])
+
+    def _on_browse_clicked(self, _btn: Gtk.Button) -> None:
+        flt = Gtk.FileFilter()
+        flt.set_name("EstiSketch Projects (*.esk, *.xml)")
+        flt.add_pattern("*.esk")
+        flt.add_pattern("*.xml")
+        initial_dir = (
+            str(self._selected_plan_path.parent)
+            if self._selected_plan_path is not None
+            else None
+        )
+        open_file_dialog(
+            self,
+            "Choose Floor Plan for Demo Replay",
+            [flt],
+            lambda chosen: self._set_selected_plan(Path(chosen)),
+            default_filter=flt,
+            initial_folder=initial_dir,
+        )
+
+    def _bind_existing_controller(self, ctrl: DemoReplayController) -> None:
+        self._controller = ctrl
+        self._set_selected_plan(ctrl.plan_path)
+        ctrl._on_state_changed = self._on_controller_state_changed
+        ctrl._on_finished = self._on_controller_finished
+        self._syncing_controls = True
+        try:
+            self._speed_scale.set_value(ctrl.speed)
+            self._speed_label.set_text(f"{ctrl.speed:.2f}×")
+            self._cursor_check.set_active(ctrl.config.show_virtual_cursor)
+            self._snap_check.set_active(ctrl.config.show_snap_badges)
+            self._clean_capture_check.set_active(not ctrl.config.show_canvas_status_pill)
+        finally:
+            self._syncing_controls = False
+        self._apply_state_to_ui(ctrl.get_progress_state())
+
+    def _ensure_controller(self) -> DemoReplayController | None:
+        if self._selected_plan_path is None:
+            return None
+        cfg = self._current_config()
+        speed = float(self._speed_scale.get_value())
+        ctrl = DemoReplayController(
+            self._app,
+            self._selected_plan_path,
+            speed=speed,
+            exit_on_finish=False,
+            config=cfg,
+            on_finished=self._on_controller_finished,
+            on_state_changed=self._on_controller_state_changed,
+        )
+        self._controller = ctrl
+        setattr(self._app, "_demo_controller", ctrl)
+        return ctrl
+
+    def _on_play_pause_clicked(self, _btn: Gtk.Button) -> None:
+        ctrl = self._controller
+        if ctrl is not None and ctrl.get_progress_state().running:
+            ctrl.toggle_pause()
+            return
+        if ctrl is not None:
+            ctrl.abort()
+        new_ctrl = self._ensure_controller()
+        if new_ctrl is not None:
+            new_ctrl.start()
+
+    def _on_restart_clicked(self, _btn: Gtk.Button) -> None:
+        if self._controller is not None:
+            self._controller.abort()
+        new_ctrl = self._ensure_controller()
+        if new_ctrl is not None:
+            new_ctrl.start()
+
+    def _on_stop_clicked(self, _btn: Gtk.Button) -> None:
+        if self._controller is not None:
+            self._controller.abort()
+
+    def _on_jump_to_act(self, act_number: int) -> None:
+        ctrl = self._controller
+        if ctrl is None or ctrl.plan_path != self._selected_plan_path:
+            if ctrl is not None:
+                ctrl.abort()
+            ctrl = self._ensure_controller()
+        if ctrl is not None:
+            ctrl.update_config(self._current_config())
+            ctrl.jump_to_act(act_number)
+
+    def _set_speed_value(self, speed: float) -> None:
+        clamped = max(0.25, min(4.0, float(speed)))
+        self._syncing_controls = True
+        try:
+            self._speed_scale.set_value(clamped)
+            self._speed_label.set_text(f"{clamped:.2f}×")
+        finally:
+            self._syncing_controls = False
+        if self._controller is not None:
+            self._controller.set_speed(clamped)
+
+    def _on_speed_scale_changed(self, scale: Gtk.Scale) -> None:
+        val = float(scale.get_value())
+        self._speed_label.set_text(f"{val:.2f}×")
+        if self._syncing_controls:
+            return
+        if self._controller is not None:
+            self._controller.set_speed(val)
+
+    def _on_display_option_toggled(self, _chk: Gtk.CheckButton) -> None:
+        if self._syncing_controls:
+            return
+        if self._controller is not None:
+            self._controller.update_config(self._current_config())
+
+    def _on_controller_state_changed(self, state: DemoProgressState) -> None:
+        now = time.monotonic()
+        if state.running and not state.paused and (now - self._last_ui_sync) < 0.08:
+            return
+        self._last_ui_sync = now
+        self._apply_state_to_ui(state)
+
+    def _apply_state_to_ui(self, state: DemoProgressState) -> None:
+        if state.running:
+            self._play_pause_btn.set_label("Resume" if state.paused else "Pause")
+            self._stop_btn.set_sensitive(True)
+            prefix = "Paused — " if state.paused else ""
+            self._phase_label.set_text(f"{prefix}Act {state.act}: {state.phase}")
+        elif state.finished:
+            self._play_pause_btn.set_label("Play Again")
+            self._stop_btn.set_sensitive(False)
+            self._phase_label.set_text("Finished")
+        else:
+            self._play_pause_btn.set_label("Play")
+            self._stop_btn.set_sensitive(False)
+            self._phase_label.set_text("Stopped" if state.aborted else "Ready")
+
+        self._clock_label.set_text(
+            f"{format_timestamp(state.elapsed_sec)} / {format_timestamp(state.total_sec)}"
+        )
+        self._progress_bar.set_fraction(state.fraction)
+
+        if abs(self._speed_scale.get_value() - state.speed) > 1e-3:
+            self._syncing_controls = True
+            try:
+                self._speed_scale.set_value(state.speed)
+                self._speed_label.set_text(f"{state.speed:.2f}×")
+            finally:
+                self._syncing_controls = False
+
+    def _on_controller_finished(self, records: list[ActTimingRecord]) -> None:
+        report = format_timestamp_report(records)
+        self._timestamp_view.get_buffer().set_text(report)
+        self._timestamps_expander.set_expanded(True)
+
+    def _on_copy_timestamps(self, _btn: Gtk.Button) -> None:
+        buf = self._timestamp_view.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(text)
+
+    def _on_close_request(self, _win: Gtk.Window) -> bool:
+        if self._controller is not None:
+            self._controller.abort()
+            self._controller = None
+        if self._on_closed is not None:
+            self._on_closed()
+        return False
