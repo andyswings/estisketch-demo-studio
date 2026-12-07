@@ -49,6 +49,7 @@ DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
 TARGET_ACT1_SEC = 110.0
 TARGET_ACT2_SEC = 48.0
 TARGET_ACT3_SEC = 16.0
+DEFAULT_START_DELAY_SEC = 3.0
 
 MIN_SPEED = 0.1
 MAX_SPEED = 4.0
@@ -62,11 +63,92 @@ class DemoReplayConfig:
     act1_target_sec: float = TARGET_ACT1_SEC
     act2_target_sec: float = TARGET_ACT2_SEC
     act3_target_sec: float = TARGET_ACT3_SEC
+    start_delay_sec: float = DEFAULT_START_DELAY_SEC
     show_virtual_cursor: bool = True
     show_snap_badges: bool = True
     show_canvas_status_pill: bool = False
     realistic_object_placement: bool = True
     timing_export_path: str | Path | None = None
+
+
+class StartCountdown:
+    """Manage a cancellable pre-start countdown before demo playback begins."""
+
+    def __init__(self) -> None:
+        self._active: bool = False
+        self._duration_sec: float = 0.0
+        self._deadline: float = 0.0
+        self._action: Callable[[], None] | None = None
+
+    @property
+    def active(self) -> bool:
+        """Whether a countdown is currently pending."""
+        return self._active
+
+    @property
+    def duration_sec(self) -> float:
+        """Configured duration of the active or last countdown in seconds."""
+        return self._duration_sec
+
+    def remaining(self, now: float | None = None) -> float:
+        """Return remaining countdown seconds clamped to ``>= 0.0``."""
+        if not self._active:
+            return 0.0
+        cur = time.monotonic() if now is None else float(now)
+        return max(0.0, self._deadline - cur)
+
+    def begin(
+        self,
+        duration_sec: float,
+        action: Callable[[], None],
+        *,
+        now: float | None = None,
+    ) -> bool:
+        """Start a countdown or invoke ``action`` immediately when ``duration_sec <= 0``."""
+        self.cancel()
+        dur = max(0.0, float(duration_sec))
+        if dur <= 0.0:
+            action()
+            return False
+        cur = time.monotonic() if now is None else float(now)
+        self._active = True
+        self._duration_sec = dur
+        self._deadline = cur + dur
+        self._action = action
+        return True
+
+    def tick(self, now: float | None = None) -> tuple[bool, float]:
+        """Advance countdown check; return ``(completed, remaining_sec)``."""
+        if not self._active:
+            return (True, 0.0)
+        rem = self.remaining(now=now)
+        if rem <= 1e-6:
+            action = self._action
+            self._active = False
+            self._action = None
+            if action is not None:
+                action()
+            return (True, 0.0)
+        return (False, rem)
+
+    def trigger_now(self) -> bool:
+        """Immediately invoke the pending action and clear the countdown."""
+        if not self._active:
+            return False
+        action = self._action
+        self._active = False
+        self._action = None
+        if action is not None:
+            action()
+        return True
+
+    def cancel(self) -> bool:
+        """Cancel any pending countdown without invoking its action."""
+        if not self._active:
+            return False
+        self._active = False
+        self._action = None
+        return True
 
 
 @dataclass(frozen=True)

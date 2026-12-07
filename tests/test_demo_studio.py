@@ -624,3 +624,43 @@ def test_timing_export_formats_and_wall_clock_scaling(tmp_path: Path) -> None:
     auto_data = _json.loads(auto_out.read_text(encoding="utf-8"))
     assert auto_data["metadata"]["recorded"] is True
     assert auto_data["total_runtime_sec"] == pytest.approx(42.0, abs=0.05)
+
+
+def test_start_countdown_delay_skip_and_cancel() -> None:
+    """StartCountdown delays playback, supports Start Now, and cancels cleanly."""
+    assert replay.DEFAULT_START_DELAY_SEC == pytest.approx(3.0)
+    assert replay.DemoReplayConfig().start_delay_sec == pytest.approx(3.0)
+
+    countdown = replay.StartCountdown()
+    fired: list[str] = []
+
+    # 0s delay fires immediately without becoming active
+    assert countdown.begin(0.0, lambda: fired.append("immediate"), now=10.0) is False
+    assert countdown.active is False
+    assert fired == ["immediate"]
+
+    # 3s delay counts down until deadline
+    fired.clear()
+    assert countdown.begin(3.0, lambda: fired.append("delayed"), now=100.0) is True
+    assert countdown.active is True
+    assert countdown.tick(101.5) == pytest.approx((False, 1.5))
+    assert fired == []
+    assert countdown.tick(103.0) == pytest.approx((True, 0.0))
+    assert countdown.active is False
+    assert fired == ["delayed"]
+
+    # trigger_now fires immediately and clears active state
+    fired.clear()
+    assert countdown.begin(3.0, lambda: fired.append("now"), now=200.0) is True
+    assert countdown.trigger_now() is True
+    assert countdown.active is False
+    assert fired == ["now"]
+    assert countdown.trigger_now() is False
+
+    # cancel clears active state without firing callback
+    fired.clear()
+    assert countdown.begin(3.0, lambda: fired.append("cancelled"), now=300.0) is True
+    assert countdown.cancel() is True
+    assert countdown.active is False
+    assert fired == []
+    assert countdown.cancel() is False

@@ -10,18 +10,20 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch.Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 
 from .replay import (  # noqa: E402
     ActTimingRecord,
     DEFAULT_DEMO_REPLAY_PATH,
+    DEFAULT_START_DELAY_SEC,
     DemoProgressState,
     DemoReplayConfig,
     DemoReplayController,
     MAX_SPEED,
     MIN_SPEED,
+    StartCountdown,
     TARGET_ACT1_SEC,
     TARGET_ACT2_SEC,
     TARGET_ACT3_SEC,
@@ -78,6 +80,9 @@ class DemoStudioWindow(Gtk.Window):
         self._last_ui_sync: float = 0.0
         self._last_timing_records: list[ActTimingRecord] = []
         self._last_timing_is_recorded: bool = False
+        self._countdown = StartCountdown()
+        self._countdown_timer_id: int | None = None
+        self._was_auto_minimized: bool = False
 
         self._build_ui()
         self._attach_shortcuts()
@@ -192,6 +197,25 @@ class DemoStudioWindow(Gtk.Window):
         self._stop_btn.set_sensitive(False)
         btn_row.append(self._stop_btn)
         box.append(btn_row)
+
+        delay_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        delay_row.append(Gtk.Label(label="Start delay (s):"))
+        self._start_delay_spin = Gtk.SpinButton.new_with_range(0.0, 15.0, 0.5)
+        self._start_delay_spin.set_digits(1)
+        self._start_delay_spin.set_value(DEFAULT_START_DELAY_SEC)
+        self._start_delay_spin.set_tooltip_text(
+            "Countdown before playback starts so you can move or minimize Demo Studio (0 = immediate)"
+        )
+        delay_row.append(self._start_delay_spin)
+
+        self._auto_minimize_check = Gtk.CheckButton(label="Auto-minimize Studio")
+        self._auto_minimize_check.set_active(False)
+        self._auto_minimize_check.set_hexpand(True)
+        self._auto_minimize_check.set_tooltip_text(
+            "Minimize this window when playback starts and restore it when finished"
+        )
+        delay_row.append(self._auto_minimize_check)
+        box.append(delay_row)
 
         status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._phase_label = Gtk.Label(label="Ready")
@@ -404,6 +428,7 @@ class DemoStudioWindow(Gtk.Window):
             act1_target_sec=float(self._act1_spin.get_value()),
             act2_target_sec=float(self._act2_spin.get_value()),
             act3_target_sec=float(self._act3_spin.get_value()),
+            start_delay_sec=float(self._start_delay_spin.get_value()),
             show_virtual_cursor=bool(self._cursor_check.get_active()),
             show_snap_badges=bool(self._snap_check.get_active()),
             show_canvas_status_pill=not bool(self._clean_capture_check.get_active()),
@@ -453,6 +478,7 @@ class DemoStudioWindow(Gtk.Window):
         try:
             self._speed_scale.set_value(ctrl.speed)
             self._speed_label.set_text(f"{ctrl.speed:.2f}×")
+            self._start_delay_spin.set_value(ctrl.config.start_delay_sec)
             self._cursor_check.set_active(ctrl.config.show_virtual_cursor)
             self._snap_check.set_active(ctrl.config.show_snap_badges)
             self._clean_capture_check.set_active(not ctrl.config.show_canvas_status_pill)
@@ -479,37 +505,121 @@ class DemoStudioWindow(Gtk.Window):
         setattr(self._app, "_demo_controller", ctrl)
         return ctrl
 
+    def _stop_countdown_timer(self) -> None:
+        if self._countdown_timer_id is not None:
+            try:
+                GLib.source_remove(self._countdown_timer_id)
+            except Exception:
+                pass
+            self._countdown_timer_id = None
+
+    def _cancel_countdown(self, *, reset_ui: bool = True) -> bool:
+        self._stop_countdown_timer()
+        was_active = self._countdown.cancel()
+        if was_active and reset_ui:
+            self._play_pause_btn.set_label("Play")
+            self._stop_btn.set_sensitive(False)
+            self._phase_label.set_text("Ready")
+            self._progress_bar.set_fraction(0.0)
+            self._refresh_idle_clock()
+            canvas = getattr(self._app, "canvas", None)
+            if canvas is not None and hasattr(canvas, "update_hint"):
+                canvas.update_hint("Demo start cancelled")
+        return was_active
+
+    def _launch_playback_action(self, action: Callable[[], None]) -> None:
+        if self._auto_minimize_check.get_active():
+            self.minimize()
+            self._was_auto_minimized = True
+            main_win = getattr(self._app, "window", None)
+            if main_win is not None and hasattr(main_win, "present"):
+                main_win.present()
+        action()
+
+    def _schedule_playback(self, action: Callable[[], None]) -> None:
+        self._cancel_countdown(reset_ui=False)
+        delay = float(self._start_delay_spin.get_value())
+        started = self._countdown.begin(
+            delay, lambda: self._launch_playback_action(action)
+        )
+        if not started:
+            return
+        self._play_pause_btn.set_label("Start Now")
+        self._stop_btn.set_sensitive(True)
+        self._phase_label.set_text(
+            f"Starting in {delay:.1f}s — move Studio window out of frame..."
+        )
+        self._progress_bar.set_fraction(0.0)
+        canvas = getattr(self._app, "canvas", None)
+        if canvas is not None and hasattr(canvas, "update_hint"):
+            canvas.update_hint(f"Demo starting in {delay:.0f}s...")
+        self._countdown_timer_id = int(GLib.timeout_add(100, self._on_countdown_tick))
+
+    def _on_countdown_tick(self) -> bool:
+        done, remaining = self._countdown.tick()
+        if done:
+            self._countdown_timer_id = None
+            return False
+        total = max(0.001, self._countdown.duration_sec)
+        self._phase_label.set_text(
+            f"Starting in {remaining:.1f}s — move Studio window out of frame..."
+        )
+        self._progress_bar.set_fraction(max(0.0, min(1.0, 1.0 - remaining / total)))
+        return True
+
     def _on_play_pause_clicked(self, _btn: Gtk.Button) -> None:
+        if self._countdown.active:
+            self._stop_countdown_timer()
+            self._countdown.trigger_now()
+            return
         ctrl = self._controller
         if ctrl is not None and ctrl.get_progress_state().running:
             ctrl.toggle_pause()
             return
         if ctrl is not None:
             ctrl.abort()
-        new_ctrl = self._ensure_controller()
-        if new_ctrl is not None:
-            new_ctrl.start()
+
+        def _start_new() -> None:
+            new_ctrl = self._ensure_controller()
+            if new_ctrl is not None:
+                new_ctrl.start()
+
+        self._schedule_playback(_start_new)
 
     def _on_restart_clicked(self, _btn: Gtk.Button) -> None:
+        self._cancel_countdown(reset_ui=False)
         if self._controller is not None:
             self._controller.abort()
-        new_ctrl = self._ensure_controller()
-        if new_ctrl is not None:
-            new_ctrl.start()
+
+        def _start_new() -> None:
+            new_ctrl = self._ensure_controller()
+            if new_ctrl is not None:
+                new_ctrl.start()
+
+        self._schedule_playback(_start_new)
 
     def _on_stop_clicked(self, _btn: Gtk.Button) -> None:
+        if self._cancel_countdown(reset_ui=True):
+            return
         if self._controller is not None:
             self._controller.abort()
 
     def _on_jump_to_act(self, act_number: int) -> None:
-        ctrl = self._controller
-        if ctrl is None or ctrl.plan_path != self._selected_plan_path:
+        def _do_jump() -> None:
+            ctrl = self._controller
+            if ctrl is None or ctrl.plan_path != self._selected_plan_path:
+                if ctrl is not None:
+                    ctrl.abort()
+                ctrl = self._ensure_controller()
             if ctrl is not None:
-                ctrl.abort()
-            ctrl = self._ensure_controller()
-        if ctrl is not None:
-            ctrl.update_config(self._current_config())
-            ctrl.jump_to_act(act_number)
+                ctrl.update_config(self._current_config())
+                ctrl.jump_to_act(act_number)
+
+        if self._controller is not None and self._controller.get_progress_state().running:
+            self._cancel_countdown(reset_ui=False)
+            _do_jump()
+        else:
+            self._schedule_playback(_do_jump)
 
     def _set_speed_value(self, speed: float) -> None:
         clamped = max(MIN_SPEED, min(MAX_SPEED, float(speed)))
@@ -547,6 +657,10 @@ class DemoStudioWindow(Gtk.Window):
             + float(self._act2_spin.get_value())
             + float(self._act3_spin.get_value())
         )
+        if (state.finished or state.aborted) and self._was_auto_minimized:
+            self._was_auto_minimized = False
+            self.present()
+
         self._clock_label.set_text(f"00:00.0 / {format_timestamp(total_demo / speed)}")
 
     def _on_display_option_toggled(self, _chk: Gtk.CheckButton) -> None:
@@ -585,6 +699,10 @@ class DemoStudioWindow(Gtk.Window):
                         format_timestamp_report(recs)
                     )
                     self._timestamps_expander.set_expanded(True)
+
+        if (state.finished or state.aborted) and self._was_auto_minimized:
+            self._was_auto_minimized = False
+            self.present()
 
         self._clock_label.set_text(
             f"{format_timestamp(state.elapsed_sec)} / {format_timestamp(state.total_sec)}"
@@ -701,6 +819,7 @@ class DemoStudioWindow(Gtk.Window):
         dlg.save(self, None, _on_done, None)
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
+        self._cancel_countdown(reset_ui=False)
         if self._controller is not None:
             self._controller.abort()
             self._controller = None
