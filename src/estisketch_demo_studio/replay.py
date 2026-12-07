@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import copy
+import csv
+import io
+import json
 import math
 from pathlib import Path
 import time
@@ -43,11 +46,13 @@ from EstiSketch.roof_components import Roof, RoofEdge
 
 DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
 
-TARGET_ACT1_SEC = 36.8
-TARGET_ACT2_SEC = 22.0
-TARGET_ACT3_SEC = 8.5
+TARGET_ACT1_SEC = 110.0
+TARGET_ACT2_SEC = 48.0
+TARGET_ACT3_SEC = 16.0
 
-SPEED_LADDER: tuple[float, ...] = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
+MIN_SPEED = 0.1
+MAX_SPEED = 4.0
+SPEED_LADDER: tuple[float, ...] = (0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
 
 
 @dataclass
@@ -60,6 +65,8 @@ class DemoReplayConfig:
     show_virtual_cursor: bool = True
     show_snap_badges: bool = True
     show_canvas_status_pill: bool = False
+    realistic_object_placement: bool = True
+    timing_export_path: str | Path | None = None
 
 
 @dataclass(frozen=True)
@@ -560,6 +567,8 @@ class ActTimingRecord:
     label: str
     start_sec: float
     end_sec: float
+    demo_start_sec: float | None = None
+    demo_end_sec: float | None = None
 
     @property
     def duration_sec(self) -> float:
@@ -575,12 +584,75 @@ def format_timestamp(seconds: float) -> str:
     return f"{mins:02d}:{rem:04.1f}"
 
 
+def format_srt_timestamp(seconds: float) -> str:
+    """Format elapsed seconds as ``HH:MM:SS,mmm`` for SRT subtitle files."""
+    total_ms = max(0, int(round(float(seconds) * 1000.0)))
+    hours, rem_ms = divmod(total_ms, 3_600_000)
+    mins, rem_ms = divmod(rem_ms, 60_000)
+    secs, ms = divmod(rem_ms, 1000)
+    return f"{hours:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def format_youtube_chapters(records: Sequence[ActTimingRecord]) -> str:
+    """Format records as ``MM:SS Act N — Label`` chapter markers."""
+    lines: list[str] = []
+    for rec in records:
+        s = max(0, int(rec.start_sec))
+        mins, secs = divmod(s, 60)
+        lines.append(f"{mins:02d}:{secs:02d} Act {rec.act} — {rec.label}")
+    return "\n".join(lines)
+
+
+def compute_planned_timing_records(
+    choreography: DemoChoreography, speed: float = 1.0
+) -> list[ActTimingRecord]:
+    """Compute planned phase timing records scaled by ``speed``."""
+    eff_speed = max(MIN_SPEED, float(speed))
+    records: list[ActTimingRecord] = []
+    active_key: tuple[int, str] | None = None
+    demo_start = 0.0
+    demo_cursor = 0.0
+
+    for step in choreography.steps:
+        key = (step.act, step.phase)
+        if active_key is None:
+            active_key = key
+            demo_start = demo_cursor
+        elif key != active_key:
+            records.append(
+                ActTimingRecord(
+                    act=active_key[0],
+                    label=active_key[1],
+                    start_sec=demo_start / eff_speed,
+                    end_sec=demo_cursor / eff_speed,
+                    demo_start_sec=demo_start,
+                    demo_end_sec=demo_cursor,
+                )
+            )
+            active_key = key
+            demo_start = demo_cursor
+        demo_cursor += float(step.duration)
+
+    if active_key is not None:
+        records.append(
+            ActTimingRecord(
+                act=active_key[0],
+                label=active_key[1],
+                start_sec=demo_start / eff_speed,
+                end_sec=demo_cursor / eff_speed,
+                demo_start_sec=demo_start,
+                demo_end_sec=demo_cursor,
+            )
+        )
+    return records
+
+
 def format_timestamp_report(records: Sequence[ActTimingRecord]) -> str:
     """Format a readable timestamp breakdown across all recorded acts/phases."""
     lines = ["=== EstiSketch Automated Promo Demo — Timestamp Breakdown ==="]
     for rec in records:
         lines.append(
-            f"  Act {rec.act} | {rec.label:<38s} "
+            f"  Act {rec.act} | {rec.label:<42s} "
             f"{format_timestamp(rec.start_sec)} -> {format_timestamp(rec.end_sec)} "
             f"({rec.duration_sec:5.2f}s)"
         )
@@ -594,6 +666,121 @@ def format_timestamp_report(records: Sequence[ActTimingRecord]) -> str:
             lines.append(f"  Act {act_num}: {act_totals[act_num]:5.2f}s")
         lines.append(f"  Total Runtime: {format_timestamp(total_end)} ({total_end:5.2f}s)")
     return "\n".join(lines)
+
+
+def format_timing_csv(records: Sequence[ActTimingRecord]) -> str:
+    """Serialize timing records to CSV format."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(
+        [
+            "act",
+            "phase",
+            "start_timecode",
+            "end_timecode",
+            "start_sec",
+            "end_sec",
+            "duration_sec",
+            "demo_start_sec",
+            "demo_end_sec",
+        ]
+    )
+    for rec in records:
+        writer.writerow(
+            [
+                rec.act,
+                rec.label,
+                format_timestamp(rec.start_sec),
+                format_timestamp(rec.end_sec),
+                f"{rec.start_sec:.3f}",
+                f"{rec.end_sec:.3f}",
+                f"{rec.duration_sec:.3f}",
+                "" if rec.demo_start_sec is None else f"{rec.demo_start_sec:.3f}",
+                "" if rec.demo_end_sec is None else f"{rec.demo_end_sec:.3f}",
+            ]
+        )
+    return buf.getvalue()
+
+
+def format_timing_json(
+    records: Sequence[ActTimingRecord],
+    *,
+    metadata: dict[str, Any] | None = None,
+) -> str:
+    """Serialize timing records and act totals to pretty-printed JSON."""
+    act_totals: dict[str, float] = {}
+    for rec in records:
+        key = str(rec.act)
+        act_totals[key] = round(act_totals.get(key, 0.0) + rec.duration_sec, 3)
+
+    total_runtime = max((rec.end_sec for rec in records), default=0.0)
+    payload = {
+        "metadata": dict(metadata or {}),
+        "total_runtime_sec": round(total_runtime, 3),
+        "total_runtime_timecode": format_timestamp(total_runtime),
+        "act_totals": act_totals,
+        "phases": [
+            {
+                "act": rec.act,
+                "label": rec.label,
+                "start_sec": round(rec.start_sec, 3),
+                "end_sec": round(rec.end_sec, 3),
+                "duration_sec": round(rec.duration_sec, 3),
+                "start_timecode": format_timestamp(rec.start_sec),
+                "end_timecode": format_timestamp(rec.end_sec),
+                "demo_start_sec": (
+                    None if rec.demo_start_sec is None else round(rec.demo_start_sec, 3)
+                ),
+                "demo_end_sec": (
+                    None if rec.demo_end_sec is None else round(rec.demo_end_sec, 3)
+                ),
+            }
+            for rec in records
+        ],
+    }
+    return json.dumps(payload, indent=2) + "\n"
+
+
+def format_timing_srt(records: Sequence[ActTimingRecord]) -> str:
+    """Serialize timing records as SubRip (.srt) cue blocks."""
+    blocks: list[str] = []
+    for idx, rec in enumerate(records, start=1):
+        start_tc = format_srt_timestamp(rec.start_sec)
+        end_sec = max(rec.end_sec, rec.start_sec + 0.05)
+        end_tc = format_srt_timestamp(end_sec)
+        blocks.append(f"{idx}\n{start_tc} --> {end_tc}\nAct {rec.act}: {rec.label}")
+    return ("\n\n".join(blocks) + "\n") if blocks else ""
+
+
+def export_timing_records(
+    records: Sequence[ActTimingRecord],
+    output_path: str | Path,
+    *,
+    fmt: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> Path:
+    """Write ``records`` to ``output_path`` in ``json``, ``csv``, ``srt``, or ``txt`` format."""
+    target = Path(output_path)
+    resolved_fmt = (fmt or target.suffix.lstrip(".")).strip().lower()
+    if resolved_fmt not in ("json", "csv", "srt", "txt"):
+        resolved_fmt = "txt"
+
+    if resolved_fmt == "json":
+        content = format_timing_json(records, metadata=metadata)
+    elif resolved_fmt == "csv":
+        content = format_timing_csv(records)
+    elif resolved_fmt == "srt":
+        content = format_timing_srt(records)
+    else:
+        sections = [format_timestamp_report(records)]
+        chapters = format_youtube_chapters(records)
+        if chapters:
+            sections.append("=== Chapters ===\n" + chapters)
+        content = "\n\n".join(sections) + "\n"
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return target.resolve()
 
 
 def _layer_level_map(snapshot: DemoProjectSnapshot) -> dict[str, str]:
@@ -644,6 +831,7 @@ def build_demo_choreography(
 ) -> DemoChoreography:
     """Build a complete 3-act choreography plan from ``snapshot``."""
     cfg = config or DemoReplayConfig()
+    realistic = bool(cfg.realistic_object_placement)
     layer_to_level = _layer_level_map(snapshot)
     ordered_levels = sorted(
         snapshot.levels, key=lambda lv: (float(getattr(lv, "elevation", 0.0)), lv.id)
@@ -657,6 +845,12 @@ def build_demo_choreography(
     }
 
     act1_steps: list[DemoStep] = []
+    obj_seq = 0
+
+    def _next_step_key(prefix: str) -> str:
+        nonlocal obj_seq
+        obj_seq += 1
+        return f"{prefix}_{obj_seq}"
 
     if not ordered_levels:
         ordered_levels = [Level(id="level_0", name="Level 1", elevation=0.0)]
@@ -698,6 +892,18 @@ def build_demo_choreography(
                 )
             )
             for chain in chains:
+                chain_config_segs: list[WallStepPlan] = []
+                union_stages: list[str] = []
+                if realistic:
+                    for seg in chain:
+                        seg_stages = _wall_diff_stages(seg.source_wall)
+                        if seg_stages:
+                            chain_config_segs.append(seg)
+                            for stg in seg_stages:
+                                if stg not in union_stages:
+                                    union_stages.append(stg)
+                will_configure_chain = realistic and bool(chain_config_segs)
+
                 act1_steps.append(
                     DemoStep(
                         act=1,
@@ -730,7 +936,10 @@ def build_demo_choreography(
                             phase=phase_label,
                             kind="wall_segment",
                             duration=seg_dur,
-                            payload={"seg": seg},
+                            payload={
+                                "seg": seg,
+                                "will_configure": will_configure_chain,
+                            },
                         )
                     )
                     act1_steps.append(
@@ -751,6 +960,19 @@ def build_demo_choreography(
                         payload={"end": chain[-1].end},
                     )
                 )
+                if will_configure_chain:
+                    act1_steps.append(
+                        DemoStep(
+                            act=1,
+                            phase=phase_label,
+                            kind="configure_walls",
+                            duration=0.80 + 0.35 * len(union_stages),
+                            payload={
+                                "segments": chain_config_segs,
+                                "stages": union_stages,
+                            },
+                        )
+                    )
 
         lvl_doors = [
             entry for entry in snapshot.doors
@@ -768,6 +990,9 @@ def build_demo_choreography(
             )
             for host_wall, door_obj, ratio in lvl_doors:
                 target_pt = _opening_model_point(host_wall, ratio)
+                step_key = _next_step_key("door")
+                op_stages = _opening_diff_stages(door_obj) if realistic else []
+                will_cfg = realistic and bool(op_stages)
                 act1_steps.append(
                     DemoStep(
                         act=1,
@@ -776,13 +1001,31 @@ def build_demo_choreography(
                         duration=0.55,
                         payload={
                             "kind": "door",
+                            "step_key": step_key,
                             "source_wall": host_wall,
                             "opening": door_obj,
                             "ratio": float(ratio),
                             "target": target_pt,
+                            "will_configure": will_cfg,
                         },
                     )
                 )
+                if will_cfg:
+                    act1_steps.append(
+                        DemoStep(
+                            act=1,
+                            phase="2D Drafting — Doors & Windows",
+                            kind="configure_opening",
+                            duration=0.50 + 0.22 * len(op_stages),
+                            payload={
+                                "kind": "door",
+                                "step_key": step_key,
+                                "opening": door_obj,
+                                "stages": op_stages,
+                                "target": target_pt,
+                            },
+                        )
+                    )
                 act1_steps.append(
                     DemoStep(
                         act=1,
@@ -809,6 +1052,9 @@ def build_demo_choreography(
             )
             for host_wall, win_obj, ratio in lvl_windows:
                 target_pt = _opening_model_point(host_wall, ratio)
+                step_key = _next_step_key("window")
+                op_stages = _opening_diff_stages(win_obj) if realistic else []
+                will_cfg = realistic and bool(op_stages)
                 act1_steps.append(
                     DemoStep(
                         act=1,
@@ -817,13 +1063,31 @@ def build_demo_choreography(
                         duration=0.50,
                         payload={
                             "kind": "window",
+                            "step_key": step_key,
                             "source_wall": host_wall,
                             "opening": win_obj,
                             "ratio": float(ratio),
                             "target": target_pt,
+                            "will_configure": will_cfg,
                         },
                     )
                 )
+                if will_cfg:
+                    act1_steps.append(
+                        DemoStep(
+                            act=1,
+                            phase="2D Drafting — Doors & Windows",
+                            kind="configure_opening",
+                            duration=0.50 + 0.22 * len(op_stages),
+                            payload={
+                                "kind": "window",
+                                "step_key": step_key,
+                                "opening": win_obj,
+                                "stages": op_stages,
+                                "target": target_pt,
+                            },
+                        )
+                    )
                 act1_steps.append(
                     DemoStep(
                         act=1,
@@ -851,15 +1115,36 @@ def build_demo_choreography(
                 )
             )
             for rm in lvl_rooms:
+                step_key = _next_step_key("room")
+                rm_stages = _room_diff_stages(rm) if realistic else []
+                will_cfg = realistic and bool(rm_stages)
                 act1_steps.append(
                     DemoStep(
                         act=1,
                         phase="2D Drafting — Rooms & Finishes",
                         kind="place_room",
                         duration=0.55 + 0.12 * min(8, len(rm.points)),
-                        payload={"room": rm},
+                        payload={
+                            "step_key": step_key,
+                            "room": rm,
+                            "will_configure": will_cfg,
+                        },
                     )
                 )
+                if will_cfg:
+                    act1_steps.append(
+                        DemoStep(
+                            act=1,
+                            phase="2D Drafting — Rooms & Finishes",
+                            kind="configure_room",
+                            duration=0.60 + 0.28 * len(rm_stages),
+                            payload={
+                                "step_key": step_key,
+                                "room": rm,
+                                "stages": rm_stages,
+                            },
+                        )
+                    )
                 act1_steps.append(
                     DemoStep(
                         act=1,
@@ -885,15 +1170,36 @@ def build_demo_choreography(
                 )
             )
             for st in lvl_stairs:
+                step_key = _next_step_key("stair")
+                st_stages = _stair_diff_stages(st) if realistic else []
+                will_cfg = realistic and bool(st_stages)
                 act1_steps.append(
                     DemoStep(
                         act=1,
                         phase="2D Drafting — Stairs",
                         kind="place_stair",
                         duration=0.80,
-                        payload={"stair": st},
+                        payload={
+                            "step_key": step_key,
+                            "stair": st,
+                            "will_configure": will_cfg,
+                        },
                     )
                 )
+                if will_cfg:
+                    act1_steps.append(
+                        DemoStep(
+                            act=1,
+                            phase="2D Drafting — Stairs",
+                            kind="configure_stair",
+                            duration=0.65 + 0.25 * len(st_stages),
+                            payload={
+                                "step_key": step_key,
+                                "stair": st,
+                                "stages": st_stages,
+                            },
+                        )
+                    )
 
         lvl_fixtures = order_fixtures_spatially(
             [
@@ -913,15 +1219,36 @@ def build_demo_choreography(
                 )
             )
             for fx in lvl_fixtures:
+                step_key = _next_step_key("fixture")
+                fx_stages = _fixture_diff_stages(fx) if realistic else []
+                will_cfg = realistic and bool(fx_stages)
                 act1_steps.append(
                     DemoStep(
                         act=1,
                         phase="2D Drafting — Fixtures & Cabinetry",
                         kind="place_fixture",
                         duration=0.28,
-                        payload={"fixture": fx},
+                        payload={
+                            "step_key": step_key,
+                            "fixture": fx,
+                            "will_configure": will_cfg,
+                        },
                     )
                 )
+                if will_cfg:
+                    act1_steps.append(
+                        DemoStep(
+                            act=1,
+                            phase="2D Drafting — Fixtures & Cabinetry",
+                            kind="configure_fixture",
+                            duration=0.35 + 0.16 * len(fx_stages),
+                            payload={
+                                "step_key": step_key,
+                                "fixture": fx,
+                                "stages": fx_stages,
+                            },
+                        )
+                    )
 
         lvl_openings = [
             fo for fo in snapshot.floor_openings
@@ -1176,6 +1503,363 @@ def build_demo_choreography(
     )
 
 
+def _wall_diff_stages(src: Wall) -> list[str]:
+    """Return ordered property stages where ``src`` differs from a default wall."""
+    stages: list[str] = []
+    if (
+        abs(float(src.width) - 5.5) > 0.05
+        or abs(float(src.height) - 96.0) > 0.05
+        or abs(float(getattr(src, "height_at_end", src.height)) - float(src.height)) > 0.05
+        or bool(src.exterior_wall)
+        or (src.material or "wood") != "wood"
+        or int(getattr(src, "stud_spacing", 16)) != 16
+        or (getattr(src, "insulation_type", "fiberglass") or "fiberglass") != "fiberglass"
+        or str(getattr(src, "fire_rating", "1") or "1") != "1"
+        or bool(getattr(src, "is_curved", False))
+    ):
+        stages.append("structure")
+
+    if (
+        (src.interior_finish or "drywall") != "drywall"
+        or (src.exterior_finish or "stucco") != "stucco"
+        or (getattr(src, "left_finish", "Drywall") or "Drywall") != "Drywall"
+        or (getattr(src, "right_finish", "Drywall") or "Drywall") != "Drywall"
+        or getattr(src, "left_color", None) is not None
+        or getattr(src, "right_color", None) is not None
+        or bool(getattr(src, "left_baseboard", False))
+        or bool(getattr(src, "right_baseboard", False))
+    ):
+        stages.append("finishes")
+
+    if (
+        bool(src.footer)
+        or bool(getattr(src, "symbolic", False))
+        or not bool(getattr(src, "visible", True))
+        or bool(getattr(src, "locked", False))
+        or bool((getattr(src, "custom_name", "") or "").strip())
+        or bool((getattr(src, "comment", "") or "").strip())
+    ):
+        stages.append("foundation")
+    return stages
+
+
+def _apply_wall_stage(
+    src: Wall,
+    dst: Wall,
+    stage: str,
+    *,
+    reversed_from_source: bool = False,
+) -> str:
+    """Apply a single property stage from ``src`` onto ``dst`` idempotently."""
+    if stage == "structure":
+        dst.width = float(src.width)
+        dst.height = float(src.height)
+        dst.height_at_end = float(getattr(src, "height_at_end", src.height))
+        dst.exterior_wall = bool(src.exterior_wall)
+        dst.material = src.material
+        dst.stud_spacing = src.stud_spacing
+        dst.insulation_type = src.insulation_type
+        dst.fire_rating = src.fire_rating
+        dst.is_curved = bool(getattr(src, "is_curved", False))
+        dst.arc_center = getattr(src, "arc_center", None)
+        dst.arc_radius = getattr(src, "arc_radius", None)
+        kind_lbl = "Exterior" if dst.exterior_wall else "Interior"
+        return f"Wall properties: {kind_lbl}, {dst.width:g}\" thick, {dst.height:g}\" tall"
+
+    if stage == "finishes":
+        dst.interior_finish = src.interior_finish
+        dst.exterior_finish = src.exterior_finish
+        lf = getattr(src, "left_finish", "Drywall")
+        rf = getattr(src, "right_finish", "Drywall")
+        lc = getattr(src, "left_color", None)
+        rc = getattr(src, "right_color", None)
+        lb = bool(getattr(src, "left_baseboard", False))
+        rb = bool(getattr(src, "right_baseboard", False))
+        if reversed_from_source:
+            dst.left_finish, dst.right_finish = rf, lf
+            dst.left_color, dst.right_color = rc, lc
+            dst.left_baseboard, dst.right_baseboard = rb, lb
+        else:
+            dst.left_finish, dst.right_finish = lf, rf
+            dst.left_color, dst.right_color = lc, rc
+            dst.left_baseboard, dst.right_baseboard = lb, rb
+        return f"Wall finishes: {dst.left_finish} / {dst.right_finish}"
+
+    dst.footer = bool(src.footer)
+    fl = float(src.footer_left_offset)
+    fr = float(src.footer_right_offset)
+    if reversed_from_source:
+        dst.footer_left_offset, dst.footer_right_offset = fr, fl
+    else:
+        dst.footer_left_offset, dst.footer_right_offset = fl, fr
+    dst.footer_depth = float(src.footer_depth)
+    dst.symbolic = bool(getattr(src, "symbolic", False))
+    dst.visible = bool(getattr(src, "visible", True))
+    dst.locked = bool(getattr(src, "locked", False))
+    dst.custom_name = getattr(src, "custom_name", "") or ""
+    dst.comment = getattr(src, "comment", "") or ""
+    return "Wall foundation footer enabled" if dst.footer else "Wall properties updated"
+
+
+def _opening_diff_stages(src: Door | Window) -> list[str]:
+    """Return ordered property stages where ``src`` differs from a default opening."""
+    stages: list[str] = []
+    if isinstance(src, Door):
+        if (src.door_type or "single") != "single":
+            stages.append("type")
+        if abs(float(src.width) - 36.0) > 0.05 or abs(float(src.height) - 80.0) > 0.05:
+            stages.append("dimensions")
+        if (src.swing or "left") != "left" or (src.orientation or "inswing") != "inswing":
+            stages.append("swing")
+    elif isinstance(src, Window):
+        if (src.window_type or "sliding") != "sliding":
+            stages.append("type")
+        if abs(float(src.width) - 48.0) > 0.05 or abs(float(src.height) - 36.0) > 0.05:
+            stages.append("dimensions")
+
+    if (
+        not bool(getattr(src, "visible", True))
+        or bool(getattr(src, "locked", False))
+        or bool((getattr(src, "custom_name", "") or "").strip())
+        or bool((getattr(src, "comment", "") or "").strip())
+    ):
+        stages.append("metadata")
+    return stages
+
+
+def _apply_opening_stage(src: Door | Window, dst: Door | Window, stage: str) -> str:
+    """Apply a single property stage from ``src`` onto ``dst`` door/window."""
+    if stage == "type":
+        if isinstance(src, Door) and isinstance(dst, Door):
+            dst.door_type = src.door_type
+            return f"Door type: {dst.door_type}"
+        if isinstance(src, Window) and isinstance(dst, Window):
+            dst.window_type = src.window_type
+            return f"Window type: {dst.window_type}"
+
+    if stage == "dimensions":
+        dst.width = float(src.width)
+        dst.height = float(src.height)
+        kind = "Door" if isinstance(dst, Door) else "Window"
+        return f"{kind} size: {dst.width:g}\" × {dst.height:g}\""
+
+    if stage == "swing" and isinstance(src, Door) and isinstance(dst, Door):
+        dst.swing = src.swing
+        dst.orientation = src.orientation
+        return f"Door swing: {dst.swing} ({dst.orientation})"
+
+    dst.visible = bool(getattr(src, "visible", True))
+    dst.locked = bool(getattr(src, "locked", False))
+    dst.custom_name = getattr(src, "custom_name", "") or ""
+    dst.comment = getattr(src, "comment", "") or ""
+    return "Opening details updated"
+
+
+def _room_diff_stages(src: Room) -> list[str]:
+    """Return ordered property stages where ``src`` differs from a default room."""
+    stages: list[str] = []
+    if (
+        (src.name or "") != ""
+        or (src.room_type or "undefined") != "undefined"
+        or bool((getattr(src, "room_number", "") or "").strip())
+        or not bool(getattr(src, "show_tag", True))
+        or not bool(getattr(src, "show_area", True))
+        or bool(getattr(src, "show_perimeter", False))
+    ):
+        stages.append("identity")
+
+    if (
+        (src.floor_type or "default") != "default"
+        or (getattr(src, "floor_pattern", "none") or "none") != "none"
+        or abs(float(getattr(src, "pattern_rotation", 0.0))) > 0.05
+        or abs(float(getattr(src, "pattern_scale", 1.0)) - 1.0) > 0.01
+        or (src.wall_finish or "default") != "default"
+    ):
+        stages.append("finishes")
+
+    if (
+        abs(float(src.height) - 96.0) > 0.05
+        or (getattr(src, "ceiling_type", "flat") or "flat") != "flat"
+        or bool(getattr(src, "is_slab", False))
+        or not bool(getattr(src, "visible", True))
+        or bool(getattr(src, "locked", False))
+        or bool((getattr(src, "custom_name", "") or "").strip())
+        or bool((getattr(src, "comment", "") or "").strip())
+    ):
+        stages.append("structure")
+    return stages
+
+
+def _apply_room_stage(src: Room, dst: Room, stage: str) -> str:
+    """Apply a single property stage from ``src`` onto ``dst`` room."""
+    if stage == "identity":
+        dst.room_type = src.room_type
+        dst.name = src.name
+        dst.room_number = getattr(src, "room_number", "") or ""
+        dst.show_tag = bool(getattr(src, "show_tag", True))
+        dst.show_area = bool(getattr(src, "show_area", True))
+        dst.show_perimeter = bool(getattr(src, "show_perimeter", False))
+        return f"Room: {dst.name or dst.room_type}"
+
+    if stage == "finishes":
+        dst.floor_type = src.floor_type
+        dst.floor_pattern = getattr(src, "floor_pattern", "none") or "none"
+        dst.pattern_rotation = float(getattr(src, "pattern_rotation", 0.0))
+        dst.pattern_scale = float(getattr(src, "pattern_scale", 1.0))
+        dst.wall_finish = src.wall_finish
+        return f"Room floor: {dst.floor_type} ({dst.floor_pattern})"
+
+    dst.height = float(src.height)
+    dst.ceiling_type = getattr(src, "ceiling_type", "flat") or "flat"
+    dst.is_slab = bool(getattr(src, "is_slab", False))
+    dst.slab_thickness = float(getattr(src, "slab_thickness", 4.0))
+    dst.slab_reinforcement = getattr(src, "slab_reinforcement", "wire_mesh")
+    dst.slab_edge_type = getattr(src, "slab_edge_type", "thickened")
+    dst.visible = bool(getattr(src, "visible", True))
+    dst.locked = bool(getattr(src, "locked", False))
+    dst.custom_name = getattr(src, "custom_name", "") or ""
+    dst.comment = getattr(src, "comment", "") or ""
+    return f"Room structure: {dst.height:g}\" ceiling"
+
+
+def _stair_diff_stages(src: Stair) -> list[str]:
+    """Return ordered property stages where ``src`` differs from a default stair."""
+    stages: list[str] = []
+    if (
+        (src.stair_type or "straight") != "straight"
+        or abs(float(src.width) - 36.0) > 0.05
+        or abs(float(src.total_rise) - 106.0) > 0.1
+        or abs(float(src.total_run) - 143.0) > 0.1
+    ):
+        stages.append("geometry")
+
+    if (
+        int(src.num_steps) != 14
+        or abs(float(src.riser_height) - 7.57) > 0.05
+        or abs(float(src.tread_depth) - 11.0) > 0.05
+    ):
+        stages.append("steps")
+
+    if (
+        bool(src.has_opening_railing)
+        or abs(float(getattr(src, "rail_height", 36.0)) - 36.0) > 0.05
+        or not bool(getattr(src, "visible", True))
+        or bool(getattr(src, "locked", False))
+        or bool((getattr(src, "custom_name", "") or "").strip())
+        or bool((getattr(src, "comment", "") or "").strip())
+    ):
+        stages.append("details")
+    return stages
+
+
+def _apply_stair_stage(
+    src: Stair,
+    dst: Stair,
+    stage: str,
+    level_map: dict[str, str],
+    layer_map: dict[str, str],
+) -> str:
+    """Apply a single property stage from ``src`` onto ``dst`` stair."""
+    if stage == "geometry":
+        dst.start_point = tuple(src.start_point)
+        dst.direction_angle = float(src.direction_angle)
+        dst.stair_type = src.stair_type
+        dst.width = float(src.width)
+        dst.total_rise = float(src.total_rise)
+        dst.total_run = float(src.total_run)
+        dst.start_level_id = level_map.get(src.start_level_id, src.start_level_id)
+        dst.end_level_id = level_map.get(src.end_level_id, src.end_level_id)
+        dst.layer_id = layer_map.get(src.layer_id, dst.layer_id)
+        return f"Stair: {dst.stair_type}, {dst.width:g}\" wide"
+
+    if stage == "steps":
+        dst.num_steps = int(src.num_steps)
+        dst.riser_height = float(src.riser_height)
+        dst.tread_depth = float(src.tread_depth)
+        dst.total_run = float(src.total_run)
+        return f"Stair steps: {dst.num_steps} steps"
+
+    dst.has_opening_railing = bool(src.has_opening_railing)
+    dst.rail_height = float(getattr(src, "rail_height", 36.0))
+    dst.visible = bool(getattr(src, "visible", True))
+    dst.locked = bool(getattr(src, "locked", False))
+    dst.custom_name = getattr(src, "custom_name", "") or ""
+    dst.comment = getattr(src, "comment", "") or ""
+    return "Stair railings & details updated"
+
+
+def _fixture_diff_stages(src: Fixture) -> list[str]:
+    """Return ordered property stages where ``src`` differs from catalog defaults."""
+    default_fx = Fixture(symbol_type=src.symbol_type)
+    stages: list[str] = []
+    if abs(float(src.rotation) % 360.0) > 0.05:
+        stages.append("rotation")
+
+    if (
+        abs(float(src.width) - float(default_fx.width)) > 0.05
+        or abs(float(src.depth) - float(default_fx.depth)) > 0.05
+        or abs(float(src.height) - float(default_fx.height)) > 0.05
+        or abs(float(src.elevation) - float(default_fx.elevation)) > 0.05
+        or (src.mount_surface or "") != (default_fx.mount_surface or "")
+        or abs(float(src.base_elevation) - float(default_fx.base_elevation)) > 0.05
+    ):
+        stages.append("dimensions")
+
+    if (
+        bool(src.has_countertop) != bool(default_fx.has_countertop)
+        or abs(float(src.countertop_overhang) - float(default_fx.countertop_overhang)) > 0.05
+        or abs(float(src.countertop_thickness) - float(default_fx.countertop_thickness)) > 0.05
+        or (src.countertop_material or "quartz") != (default_fx.countertop_material or "quartz")
+        or bool(src.has_backsplash) != bool(default_fx.has_backsplash)
+        or (src.door_swing or "left") != (default_fx.door_swing or "left")
+        or src.fill_color != default_fx.fill_color
+        or src.countertop_color != default_fx.countertop_color
+    ):
+        stages.append("finishes")
+
+    if (
+        not bool(getattr(src, "visible", True))
+        or bool(getattr(src, "locked", False))
+        or bool((getattr(src, "custom_name", "") or "").strip())
+        or bool((getattr(src, "comment", "") or "").strip())
+    ):
+        stages.append("metadata")
+    return stages
+
+
+def _apply_fixture_stage(src: Fixture, dst: Fixture, stage: str) -> str:
+    """Apply a single property stage from ``src`` onto ``dst`` fixture."""
+    if stage == "rotation":
+        dst.rotation = float(src.rotation) % 360.0
+        return f"Fixture rotation: {dst.rotation:g}°"
+
+    if stage == "dimensions":
+        dst.width = float(src.width)
+        dst.depth = float(src.depth)
+        dst.height = float(src.height)
+        dst.elevation = float(src.elevation)
+        dst.mount_surface = src.mount_surface
+        dst.base_elevation = float(src.base_elevation)
+        return f"Fixture size: {dst.width:g}\" × {dst.depth:g}\""
+
+    if stage == "finishes":
+        dst.has_countertop = bool(src.has_countertop)
+        dst.countertop_overhang = float(src.countertop_overhang)
+        dst.countertop_thickness = float(src.countertop_thickness)
+        dst.countertop_material = src.countertop_material
+        dst.has_backsplash = bool(src.has_backsplash)
+        dst.door_swing = src.door_swing
+        dst.fill_color = src.fill_color
+        dst.countertop_color = src.countertop_color
+        return f"Fixture finish: {dst.countertop_material}"
+
+    dst.visible = bool(getattr(src, "visible", True))
+    dst.locked = bool(getattr(src, "locked", False))
+    dst.custom_name = getattr(src, "custom_name", "") or ""
+    dst.comment = getattr(src, "comment", "") or ""
+    return "Fixture details updated"
+
+
 def _copy_wall_properties(src: Wall, dst: Wall) -> None:
     """Copy exact architectural properties from ``src`` onto live ``dst``."""
     dst.width = float(src.width)
@@ -1299,7 +1983,7 @@ class DemoReplayController:
         self.snapshot = load_demo_snapshot(self.plan_path)
         self.choreography = build_demo_choreography(self.snapshot, self.config)
 
-        self._speed: float = max(0.25, min(8.0, float(speed)))
+        self._speed: float = max(MIN_SPEED, min(8.0, float(speed)))
         self._exit_on_finish: bool = bool(exit_on_finish)
         self._on_finished = on_finished
         self._on_state_changed = on_state_changed
@@ -1311,6 +1995,7 @@ class DemoReplayController:
         self._timer_id: int | None = None
         self._last_wall_clock: float = 0.0
         self._demo_elapsed: float = 0.0
+        self._wall_elapsed: float = 0.0
 
         self._step_index: int = -1
         self._step_elapsed: float = 0.0
@@ -1323,6 +2008,10 @@ class DemoReplayController:
 
         self._wall_map: dict[str, tuple[Wall, bool]] = {}
         self._room_map: dict[str, Room] = {}
+        self._opening_map: dict[str, tuple[Wall, Any, float]] = {}
+        self._room_step_map: dict[str, Room] = {}
+        self._stair_map: dict[str, Stair] = {}
+        self._fixture_map: dict[str, Fixture] = {}
         self._layer_map: dict[str, str] = {}
         self._level_map: dict[str, str] = {}
 
@@ -1333,10 +2022,12 @@ class DemoReplayController:
         self._phase_records: list[ActTimingRecord] = []
         self._active_phase_key: tuple[int, str] | None = None
         self._active_phase_start: float = 0.0
+        self._active_phase_wall_start: float = 0.0
 
         self._orbit_applied: dict[str, float] = {}
         self._room_vertex_idx: int = 0
         self._stair_clicked_start: bool = False
+        self._config_stage_idx: int = 0
 
     @property
     def speed(self) -> float:
@@ -1351,6 +2042,7 @@ class DemoReplayController:
     def get_progress_state(self) -> DemoProgressState:
         """Return a snapshot of current playback state, act/phase, and progress."""
         total = max(0.001, self.choreography.total_duration)
+        eff_speed = max(MIN_SPEED, self._speed)
         if 0 <= self._step_index < len(self.choreography.steps):
             step = self.choreography.steps[self._step_index]
             act = step.act
@@ -1364,6 +2056,18 @@ class DemoReplayController:
         else:
             act = 1
             phase = "Ready"
+
+        if self._running:
+            remaining_demo = max(0.0, total - self._demo_elapsed)
+            est_total_wall = self._wall_elapsed + (remaining_demo / eff_speed)
+            elapsed_wall = self._wall_elapsed
+        elif self._finished or (self._aborted and self._wall_elapsed > 0.0):
+            elapsed_wall = self._wall_elapsed
+            est_total_wall = self._wall_elapsed
+        else:
+            elapsed_wall = 0.0
+            est_total_wall = self.choreography.total_duration / eff_speed
+
         return DemoProgressState(
             running=self._running,
             paused=self._paused,
@@ -1372,22 +2076,66 @@ class DemoReplayController:
             speed=self._speed,
             act=act,
             phase=phase,
-            elapsed_sec=min(total, self._demo_elapsed),
-            total_sec=self.choreography.total_duration,
+            elapsed_sec=elapsed_wall,
+            total_sec=est_total_wall,
             fraction=max(0.0, min(1.0, self._demo_elapsed / total)),
         )
 
+    def get_timing_records(self) -> list[ActTimingRecord]:
+        """Return a copy of recorded timing segments (including active phase if running)."""
+        records = list(self._phase_records)
+        if (
+            self._active_phase_key is not None
+            and self._wall_elapsed > self._active_phase_wall_start + 1e-4
+        ):
+            records.append(
+                ActTimingRecord(
+                    act=self._active_phase_key[0],
+                    label=self._active_phase_key[1],
+                    start_sec=self._active_phase_wall_start,
+                    end_sec=self._wall_elapsed,
+                    demo_start_sec=self._active_phase_start,
+                    demo_end_sec=self._demo_elapsed,
+                )
+            )
+        return records
+
+    def export_timings(
+        self,
+        output_path: str | Path,
+        *,
+        fmt: str | None = None,
+    ) -> Path:
+        """Export recorded timings (or planned timings if not yet run) to a file."""
+        records = self.get_timing_records()
+        recorded = bool(records)
+        if not records:
+            records = compute_planned_timing_records(self.choreography, speed=self._speed)
+        metadata = {
+            "plan": self.plan_path.name,
+            "plan_path": str(self.plan_path),
+            "speed": round(self._speed, 3),
+            "recorded": recorded,
+            "realistic_object_placement": bool(self.config.realistic_object_placement),
+            "act_targets": {
+                "act1_sec": float(self.config.act1_target_sec),
+                "act2_sec": float(self.config.act2_target_sec),
+                "act3_sec": float(self.config.act3_target_sec),
+            },
+        }
+        return export_timing_records(records, output_path, fmt=fmt, metadata=metadata)
+
     def get_timestamp_report(self) -> str:
         """Return formatted timestamp report for completed/recorded phases."""
-        return format_timestamp_report(self._phase_records)
+        return format_timestamp_report(self.get_timing_records())
 
     def _notify_state_changed(self) -> None:
         if self._on_state_changed is not None:
             self._on_state_changed(self.get_progress_state())
 
     def set_speed(self, speed: float) -> float:
-        """Set playback speed multiplier clamped to ``[0.25, 4.0]``."""
-        self._speed = max(0.25, min(4.0, float(speed)))
+        """Set playback speed multiplier clamped to ``[MIN_SPEED, MAX_SPEED]``."""
+        self._speed = max(MIN_SPEED, min(MAX_SPEED, float(speed)))
         if hasattr(self.canvas, "queue_draw"):
             self.canvas.queue_draw()
         self._notify_state_changed()
@@ -1434,11 +2182,13 @@ class DemoReplayController:
         self._phase_records.clear()
         self._active_phase_key = None
         self._active_phase_start = 0.0
+        self._active_phase_wall_start = 0.0
 
         self._prepare_workspace()
         self._attach_key_controller()
         self._last_wall_clock = time.monotonic()
         self._demo_elapsed = 0.0
+        self._wall_elapsed = 0.0
         self._step_index = -1
         self._advance_to_next_step()
         self._notify_state_changed()
@@ -1475,10 +2225,12 @@ class DemoReplayController:
             self._phase_records.clear()
             self._active_phase_key = None
             self._active_phase_start = 0.0
+            self._active_phase_wall_start = 0.0
             self._step_index = 0
             self._step_elapsed = 0.0
             self._step_initialized = False
             self._demo_elapsed = 0.0
+            self._wall_elapsed = 0.0
         else:
             self._cancel_glb_dialog()
             self._close_file_menu_if_open()
@@ -1495,10 +2247,12 @@ class DemoReplayController:
             self._phase_records.clear()
             self._active_phase_key = None
             self._active_phase_start = 0.0
+            self._active_phase_wall_start = 0.0
             self._step_index = 0
             self._step_elapsed = 0.0
             self._step_initialized = False
             self._demo_elapsed = 0.0
+            self._wall_elapsed = 0.0
 
         # Synchronously execute all prior Act 1 construction steps so 3D/export has full geometry.
         while self._step_index < target_idx and self._step_index < len(self.choreography.steps):
@@ -1510,7 +2264,16 @@ class DemoReplayController:
                 self._update_step(step, 1.0, 0.0)
                 self._end_step(step)
             self._demo_elapsed += step.duration
-            self._advance_to_next_step(boundary_elapsed=self._demo_elapsed)
+            self._advance_to_next_step(
+                boundary_elapsed=self._demo_elapsed,
+                wall_boundary_elapsed=0.0,
+            )
+
+        # Reset recording timestamps to 00:00.0 for the jumped-to act.
+        self._phase_records.clear()
+        self._wall_elapsed = 0.0
+        self._active_phase_wall_start = 0.0
+        self._active_phase_start = self._demo_elapsed
 
         if act_number == 3:
             btn_3d = getattr(self.app, "_view_mode_buttons", {}).get("3d")
@@ -1529,10 +2292,28 @@ class DemoReplayController:
             self._timer_id = int(GLib.timeout_add(16, self._on_tick))
         self._notify_state_changed()
 
+    def _finalize_active_phase_record(self) -> None:
+        if (
+            self._active_phase_key is not None
+            and self._wall_elapsed > self._active_phase_wall_start + 1e-4
+        ):
+            self._phase_records.append(
+                ActTimingRecord(
+                    act=self._active_phase_key[0],
+                    label=self._active_phase_key[1],
+                    start_sec=self._active_phase_wall_start,
+                    end_sec=self._wall_elapsed,
+                    demo_start_sec=self._active_phase_start,
+                    demo_end_sec=self._demo_elapsed,
+                )
+            )
+        self._active_phase_key = None
+
     def abort(self) -> None:
         """Cancel timers, close any modal dialog, restore config, and exit demo cleanly."""
         if self._aborted and not self._running:
             return
+        self._finalize_active_phase_record()
         self._aborted = True
         self._running = False
         self._paused = False
@@ -1638,6 +2419,10 @@ class DemoReplayController:
 
         self._wall_map.clear()
         self._room_map.clear()
+        self._opening_map.clear()
+        self._room_step_map.clear()
+        self._stair_map.clear()
+        self._fixture_map.clear()
         self._level_map.clear()
         self._layer_map.clear()
         self.canvas.levels = []
@@ -1885,6 +2670,7 @@ class DemoReplayController:
             return True
 
         dt = raw_dt * self._speed
+        self._wall_elapsed += raw_dt
         self._demo_elapsed += dt
         self._click_pulse_age += raw_dt
 
@@ -1905,9 +2691,16 @@ class DemoReplayController:
 
             if self._step_elapsed >= step.duration and ready_to_finish:
                 overflow = max(0.0, self._step_elapsed - step.duration)
+                wall_overflow = overflow / max(1e-6, self._speed)
                 boundary_elapsed = self._demo_elapsed - overflow
+                wall_boundary = max(
+                    self._active_phase_wall_start, self._wall_elapsed - wall_overflow
+                )
                 self._end_step(step)
-                self._advance_to_next_step(boundary_elapsed=boundary_elapsed)
+                self._advance_to_next_step(
+                    boundary_elapsed=boundary_elapsed,
+                    wall_boundary_elapsed=wall_boundary,
+                )
                 if overflow <= 1e-6:
                     break
                 dt = overflow
@@ -1917,8 +2710,15 @@ class DemoReplayController:
         self._notify_state_changed()
         return True
 
-    def _advance_to_next_step(self, boundary_elapsed: float | None = None) -> None:
+    def _advance_to_next_step(
+        self,
+        boundary_elapsed: float | None = None,
+        wall_boundary_elapsed: float | None = None,
+    ) -> None:
         stamp = self._demo_elapsed if boundary_elapsed is None else boundary_elapsed
+        wall_stamp = (
+            self._wall_elapsed if wall_boundary_elapsed is None else wall_boundary_elapsed
+        )
         self._step_index += 1
         self._step_elapsed = 0.0
         self._step_initialized = False
@@ -1931,31 +2731,42 @@ class DemoReplayController:
                         ActTimingRecord(
                             act=self._active_phase_key[0],
                             label=self._active_phase_key[1],
-                            start_sec=self._active_phase_start,
-                            end_sec=stamp,
+                            start_sec=self._active_phase_wall_start,
+                            end_sec=wall_stamp,
+                            demo_start_sec=self._active_phase_start,
+                            demo_end_sec=stamp,
                         )
                     )
                 self._active_phase_key = key
                 self._active_phase_start = stamp
+                self._active_phase_wall_start = wall_stamp
         else:
             if self._active_phase_key is not None:
                 self._phase_records.append(
                     ActTimingRecord(
                         act=self._active_phase_key[0],
                         label=self._active_phase_key[1],
-                        start_sec=self._active_phase_start,
-                        end_sec=stamp,
+                        start_sec=self._active_phase_wall_start,
+                        end_sec=wall_stamp,
+                        demo_start_sec=self._active_phase_start,
+                        demo_end_sec=stamp,
                     )
                 )
                 self._active_phase_key = None
 
     def _finish_replay(self) -> None:
+        self._finalize_active_phase_record()
         self._running = False
         self._finished = True
         self._timer_id = None
         self._cleanup_ui_hooks()
         report = format_timestamp_report(self._phase_records)
         print(report)
+        if self.config.timing_export_path:
+            try:
+                self.export_timings(self.config.timing_export_path)
+            except OSError as exc:
+                print(f"Warning: failed to export demo timings: {exc}")
         self._notify_state_changed()
         if self._on_finished is not None:
             self._on_finished(list(self._phase_records))
@@ -1963,6 +2774,84 @@ class DemoReplayController:
             from gi.repository import GLib  # noqa: WPS433
 
             GLib.timeout_add(300, lambda: (self.app.quit(), False)[1])
+
+    def _clear_selection_and_select_tool(self, tool_name: str) -> None:
+        if getattr(self.canvas, "selected_items", None):
+            self.canvas.selected_items = []
+            self.canvas.emit("selection-changed", [])
+            dock = getattr(self.app, "properties_dock", None)
+            if dock is not None and hasattr(dock, "refresh_tabs"):
+                dock.refresh_tabs([])
+        if getattr(self.canvas, "tool_mode", None) != tool_name:
+            self.app.select_tool_for_demo(tool_name)
+
+    def _select_items_for_properties(
+        self, items: list[dict[str, Any]], hint: str = ""
+    ) -> None:
+        if getattr(self.canvas, "tool_mode", None) != "pointer":
+            self.app.select_tool_for_demo("pointer")
+        self.canvas.selected_items = list(items)
+        self.canvas.emit("selection-changed", self.canvas.selected_items)
+        dock = getattr(self.app, "properties_dock", None)
+        if dock is not None and hasattr(dock, "refresh_tabs"):
+            dock.refresh_tabs(self.canvas.selected_items)
+        if hint and hasattr(self.canvas, "update_hint"):
+            self.canvas.update_hint(hint)
+        self.canvas.queue_draw()
+
+    def _refresh_properties_and_canvas(self, hint: str = "") -> None:
+        dock = getattr(self.app, "properties_dock", None)
+        if dock is not None and hasattr(dock, "refresh_tabs"):
+            dock.refresh_tabs(self.canvas.selected_items)
+        if hint and hasattr(self.canvas, "update_hint"):
+            self.canvas.update_hint(hint)
+        self.canvas.emit("content-changed")
+        self.canvas.queue_draw()
+
+    def _apply_config_stage(self, step: DemoStep, stage: str) -> None:
+        kind = step.kind
+        payload = step.payload
+        hint = ""
+        if kind == "configure_walls":
+            for seg in payload["segments"]:
+                entry = self._wall_map.get(seg.source_wall.identifier)
+                if entry is None:
+                    continue
+                live_wall, was_reversed = entry
+                if stage in _wall_diff_stages(seg.source_wall):
+                    hint = _apply_wall_stage(
+                        seg.source_wall,
+                        live_wall,
+                        stage,
+                        reversed_from_source=was_reversed,
+                    )
+        elif kind == "configure_opening":
+            entry = self._opening_map.get(str(payload["step_key"]))
+            if entry is not None:
+                _, live_op, _ = entry
+                hint = _apply_opening_stage(payload["opening"], live_op, stage)
+        elif kind == "configure_room":
+            live_rm = self._room_step_map.get(str(payload["step_key"]))
+            if live_rm is not None:
+                hint = _apply_room_stage(payload["room"], live_rm, stage)
+                if stage == "structure":
+                    sync_stair_holes(self.canvas)
+        elif kind == "configure_stair":
+            live_st = self._stair_map.get(str(payload["step_key"]))
+            if live_st is not None:
+                hint = _apply_stair_stage(
+                    payload["stair"],
+                    live_st,
+                    stage,
+                    self._level_map,
+                    self._layer_map,
+                )
+                sync_stair_holes(self.canvas)
+        elif kind == "configure_fixture":
+            live_fx = self._fixture_map.get(str(payload["step_key"]))
+            if live_fx is not None:
+                hint = _apply_fixture_stage(payload["fixture"], live_fx, stage)
+        self._refresh_properties_and_canvas(hint)
 
     def _begin_step(self, step: DemoStep) -> None:
         kind = step.kind
@@ -1977,9 +2866,10 @@ class DemoReplayController:
         }
         self._room_vertex_idx = 0
         self._stair_clicked_start = False
+        self._config_stage_idx = 0
 
         if kind == "select_tool":
-            self.app.select_tool_for_demo(str(payload["tool"]))
+            self._clear_selection_and_select_tool(str(payload["tool"]))
         elif kind == "switch_level":
             lid = str(payload["level_id"])
             self.canvas.set_active_level(lid)
@@ -1992,17 +2882,66 @@ class DemoReplayController:
                 self.app._refresh_sidebar_layers()
             self.canvas.queue_draw()
         elif kind == "wall_start":
+            self._clear_selection_and_select_tool("draw_walls")
             self._set_active_layer_for_source(str(payload.get("layer_id", "")))
             pt = payload["point"]
             self._emit_click_at(pt, n_press=1)
             if self.canvas.current_wall is not None:
                 self.canvas.current_wall.start = pt
                 self.canvas.current_wall.end = pt
+        elif kind == "place_opening":
+            tool = "add_doors" if payload["kind"] == "door" else "add_windows"
+            self._clear_selection_and_select_tool(tool)
+        elif kind == "place_room":
+            self._clear_selection_and_select_tool("draw_rooms")
+        elif kind == "place_stair":
+            self._clear_selection_and_select_tool("add_stair")
         elif kind == "place_fixture":
+            self._clear_selection_and_select_tool("add_fixture")
             fx: Fixture = payload["fixture"]
             self._set_active_layer_for_source(fx.layer_id)
             self.canvas.active_fixture_type = fx.symbol_type
-            self.canvas.active_fixture_rotation = fx.rotation
+            self.canvas.active_fixture_rotation = (
+                0.0 if payload.get("will_configure") else fx.rotation
+            )
+        elif kind == "configure_walls":
+            items = [
+                {"type": "wall", "object": self._wall_map[seg.source_wall.identifier][0]}
+                for seg in payload["segments"]
+                if seg.source_wall.identifier in self._wall_map
+            ]
+            self._select_items_for_properties(
+                items, "Selecting walls to configure properties..."
+            )
+        elif kind == "configure_opening":
+            entry = self._opening_map.get(str(payload["step_key"]))
+            if entry is not None:
+                op_kind = str(payload["kind"])
+                self._select_items_for_properties(
+                    [{"type": op_kind, "object": entry}],
+                    f"Selecting {op_kind} to configure properties...",
+                )
+        elif kind == "configure_room":
+            live_rm = self._room_step_map.get(str(payload["step_key"]))
+            if live_rm is not None:
+                self._select_items_for_properties(
+                    [{"type": "room", "object": live_rm}],
+                    "Selecting room to configure finishes & label...",
+                )
+        elif kind == "configure_stair":
+            live_st = self._stair_map.get(str(payload["step_key"]))
+            if live_st is not None:
+                self._select_items_for_properties(
+                    [{"type": "stair", "object": live_st}],
+                    "Selecting stair to configure geometry...",
+                )
+        elif kind == "configure_fixture":
+            live_fx = self._fixture_map.get(str(payload["step_key"]))
+            if live_fx is not None:
+                self._select_items_for_properties(
+                    [{"type": "fixture", "object": live_fx}],
+                    "Selecting fixture to adjust placement & settings...",
+                )
         elif kind == "enter_3d":
             self._cursor_visible = False
             self.canvas.queue_draw()
@@ -2049,6 +2988,22 @@ class DemoReplayController:
         kind = step.kind
         payload = step.payload
         eu = ease_in_out(u)
+
+        if kind in (
+            "configure_walls",
+            "configure_opening",
+            "configure_room",
+            "configure_stair",
+            "configure_fixture",
+        ):
+            stages = payload.get("stages", ())
+            if stages and u >= 0.22:
+                prog = min(1.0, (u - 0.22) / 0.66)
+                target_count = min(len(stages), int(prog * len(stages)) + 1)
+                while self._config_stage_idx < target_count:
+                    self._apply_config_stage(step, stages[self._config_stage_idx])
+                    self._config_stage_idx += 1
+            return True
 
         if kind == "move_cursor":
             tx, ty = payload["target"]
@@ -2171,9 +3126,10 @@ class DemoReplayController:
                 live_wall = self.canvas.walls[-1]
                 live_wall.start = seg.start
                 live_wall.end = seg.end
-                _copy_wall_properties(seg.source_wall, live_wall)
-                if seg.reversed_from_source:
-                    _swap_wall_sides(live_wall)
+                if not payload.get("will_configure", False):
+                    _copy_wall_properties(seg.source_wall, live_wall)
+                    if seg.reversed_from_source:
+                        _swap_wall_sides(live_wall)
                 live_wall.layer_id = self._layer_map.get(
                     seg.source_wall.layer_id, self.canvas.active_layer_id
                 )
@@ -2203,11 +3159,23 @@ class DemoReplayController:
                 self.canvas.emit("content-changed")
                 self.canvas.queue_draw()
 
+        elif kind == "configure_walls":
+            for seg in payload["segments"]:
+                entry = self._wall_map.get(seg.source_wall.identifier)
+                if entry is None:
+                    continue
+                live_wall, was_reversed = entry
+                _copy_wall_properties(seg.source_wall, live_wall)
+                if was_reversed:
+                    _swap_wall_sides(live_wall)
+            self._refresh_properties_and_canvas()
+
         elif kind == "place_opening":
             op_kind = str(payload["kind"])
             src_wall: Wall = payload["source_wall"]
             src_op = payload["opening"]
             ratio = float(payload["ratio"])
+            will_configure = bool(payload.get("will_configure", False))
             entry = self._wall_map.get(src_wall.identifier)
             if entry is None:
                 return
@@ -2223,27 +3191,57 @@ class DemoReplayController:
 
             if len(lst) > before_len:
                 _, live_op, _ = lst[-1]
-                _copy_opening_properties(src_op, live_op)
+                if not will_configure:
+                    _copy_opening_properties(src_op, live_op)
                 live_op.layer_id = self._layer_map.get(
                     getattr(src_op, "layer_id", ""), self.canvas.active_layer_id
                 )
-                lst[-1] = (live_wall, live_op, eff_ratio)
+                placed_entry = (live_wall, live_op, eff_ratio)
+                lst[-1] = placed_entry
             else:
-                cloned = copy.deepcopy(src_op)
-                cloned.identifier = self.canvas.generate_identifier(
+                if will_configure:
+                    if op_kind == "door":
+                        builder = getattr(self.canvas, "_build_default_door", None)
+                        live_op = (
+                            builder(identifier="")
+                            if callable(builder)
+                            else Door("single", 36.0, 80.0, "left", "inswing")
+                        )
+                    else:
+                        builder = getattr(self.canvas, "_build_default_window", None)
+                        live_op = (
+                            builder(identifier="")
+                            if callable(builder)
+                            else Window(48.0, 36.0, "sliding")
+                        )
+                else:
+                    live_op = copy.deepcopy(src_op)
+                live_op.identifier = self.canvas.generate_identifier(
                     op_kind, self.canvas.existing_ids
                 )
-                self.canvas.existing_ids.append(cloned.identifier)
-                cloned.layer_id = self._layer_map.get(
+                self.canvas.existing_ids.append(live_op.identifier)
+                live_op.layer_id = self._layer_map.get(
                     getattr(src_op, "layer_id", ""), self.canvas.active_layer_id
                 )
-                lst.append((live_wall, cloned, eff_ratio))
+                placed_entry = (live_wall, live_op, eff_ratio)
+                lst.append(placed_entry)
                 self.canvas.save_state()
+            step_key = payload.get("step_key")
+            if step_key:
+                self._opening_map[str(step_key)] = placed_entry
             self.canvas.emit("content-changed")
             self.canvas.queue_draw()
 
+        elif kind == "configure_opening":
+            entry = self._opening_map.get(str(payload["step_key"]))
+            if entry is not None:
+                _, live_op, _ = entry
+                _copy_opening_properties(payload["opening"], live_op)
+                self._refresh_properties_and_canvas()
+
         elif kind == "place_room":
             rm: Room = payload["room"]
+            will_configure = bool(payload.get("will_configure", False))
             self._set_active_layer_for_source(rm.layer_id)
             while self._room_vertex_idx < len(rm.points):
                 v_pt = rm.points[self._room_vertex_idx]
@@ -2259,46 +3257,102 @@ class DemoReplayController:
                 self.canvas.finalize_room()
             if len(self.canvas.rooms) > before_rooms:
                 live_room = self.canvas.rooms[-1]
-                _copy_room_properties(rm, live_room)
+                live_room.points = [tuple(pt) for pt in rm.points]
+                if not will_configure:
+                    _copy_room_properties(rm, live_room)
                 live_room.layer_id = self._layer_map.get(
                     rm.layer_id, self.canvas.active_layer_id
                 )
                 self._room_map[rm.identifier] = live_room
+                step_key = payload.get("step_key")
+                if step_key:
+                    self._room_step_map[str(step_key)] = live_room
                 sync_stair_holes(self.canvas)
                 self.canvas.emit("content-changed")
                 self.canvas.queue_draw()
 
+        elif kind == "configure_room":
+            live_room = self._room_step_map.get(str(payload["step_key"]))
+            if live_room is not None:
+                _copy_room_properties(payload["room"], live_room)
+                sync_stair_holes(self.canvas)
+                self._refresh_properties_and_canvas()
+
         elif kind == "place_stair":
             st: Stair = payload["stair"]
+            will_configure = bool(payload.get("will_configure", False))
             self._set_active_layer_for_source(st.layer_id)
             run_dist = min(float(st.total_run), 72.0)
             ex = st.start_point[0] + run_dist * math.cos(st.direction_angle)
             ey = st.start_point[1] + run_dist * math.sin(st.direction_angle)
             before_stairs = len(self.canvas.stairs)
             self._emit_click_at((ex, ey), n_press=1)
+            live_st: Stair | None = None
             if len(self.canvas.stairs) > before_stairs:
                 live_st = self.canvas.stairs[-1]
-                _copy_stair_properties(st, live_st, self._level_map, self._layer_map)
+            elif len(self.canvas.stairs) == before_stairs:
+                sid = self.canvas.generate_identifier("stair", self.canvas.existing_ids)
+                self.canvas.existing_ids.append(sid)
+                live_st = Stair(
+                    identifier=sid,
+                    layer_id=self._layer_map.get(st.layer_id, self.canvas.active_layer_id),
+                    start_point=tuple(st.start_point),
+                    direction_angle=float(st.direction_angle),
+                    start_level_id=self._level_map.get(st.start_level_id, st.start_level_id),
+                    end_level_id=self._level_map.get(st.end_level_id, st.end_level_id),
+                )
+                self.canvas.stairs.append(live_st)
+                self.canvas.save_state()
+            if live_st is not None:
+                if not will_configure:
+                    _copy_stair_properties(st, live_st, self._level_map, self._layer_map)
+                step_key = payload.get("step_key")
+                if step_key:
+                    self._stair_map[str(step_key)] = live_st
                 sync_stair_holes(self.canvas)
                 self.canvas.emit("content-changed")
                 self.canvas.queue_draw()
 
+        elif kind == "configure_stair":
+            live_st = self._stair_map.get(str(payload["step_key"]))
+            if live_st is not None:
+                _copy_stair_properties(
+                    payload["stair"], live_st, self._level_map, self._layer_map
+                )
+                sync_stair_holes(self.canvas)
+                self._refresh_properties_and_canvas()
+
         elif kind == "place_fixture":
             fx: Fixture = payload["fixture"]
+            will_configure = bool(payload.get("will_configure", False))
             self._set_active_layer_for_source(fx.layer_id)
             self.canvas.active_fixture_type = fx.symbol_type
-            self.canvas.active_fixture_rotation = fx.rotation
+            self.canvas.active_fixture_rotation = 0.0 if will_configure else fx.rotation
             self._emit_motion_at((fx.x, fx.y))
             before_fx = len(self.canvas.fixtures)
             self._emit_click_at((fx.x, fx.y), n_press=1)
             if len(self.canvas.fixtures) > before_fx:
                 live_fx = self.canvas.fixtures[-1]
-                _copy_fixture_properties(fx, live_fx)
+                if will_configure:
+                    live_fx.x = float(fx.x)
+                    live_fx.y = float(fx.y)
+                    live_fx.rotation = 0.0
+                else:
+                    _copy_fixture_properties(fx, live_fx)
                 live_fx.layer_id = self._layer_map.get(
                     fx.layer_id, self.canvas.active_layer_id
                 )
+                step_key = payload.get("step_key")
+                if step_key:
+                    self._fixture_map[str(step_key)] = live_fx
                 self.canvas.emit("content-changed")
                 self.canvas.queue_draw()
+
+        elif kind == "configure_fixture":
+            live_fx = self._fixture_map.get(str(payload["step_key"]))
+            if live_fx is not None:
+                _copy_fixture_properties(payload["fixture"], live_fx)
+                self._refresh_properties_and_canvas()
 
         elif kind == "place_annotations":
             _place_level_annotations(

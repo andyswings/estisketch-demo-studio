@@ -248,6 +248,7 @@ class _HeadlessAppStub:
         self.canvas = canvas
         self.viewport_3d = SimpleNamespace(
             is_ready_for_camera=lambda: True,
+            mark_dirty=lambda: None,
             sync_from_canvas=lambda: None,
             demo_reset_camera_preset=lambda _p="iso": True,
             demo_set_render_style=lambda _s="textured": None,
@@ -337,7 +338,7 @@ def test_speed_pause_and_cairo_overlay_path_hygiene() -> None:
 
     assert ctrl.set_speed(2.25) == pytest.approx(2.25)
     assert ctrl.set_speed(10.0) == pytest.approx(4.0)
-    assert ctrl.set_speed(0.05) == pytest.approx(0.25)
+    assert ctrl.set_speed(0.05) == pytest.approx(0.1)
     assert ctrl.set_speed(1.0) == pytest.approx(1.0)
 
     assert ctrl.toggle_pause() is True
@@ -380,11 +381,11 @@ def test_plugin_manager_loads_symlinked_demo_studio() -> None:
     ctx = PluginContext(app=app, window=None, canvas=canvas, config=canvas.config)
     mgr = PluginManager()
     discovered = mgr.discover_user_plugins(user_plugins)
+    target_id = "estisketch_demo_studio.demo_studio"
     demo_plugins = [
         (src, plg)
         for src, plg in discovered
-        if getattr(getattr(plg, "metadata", None), "plugin_id", "")
-        == "estisketch_demo_studio.demo_studio"
+        if getattr(getattr(plg, "metadata", None), "plugin_id", "") == target_id
     ]
     assert len(demo_plugins) == 1
     src, plg = demo_plugins[0]
@@ -393,3 +394,233 @@ def test_plugin_manager_loads_symlinked_demo_studio() -> None:
     assert callable(getattr(app, "_demo_studio_launcher", None))
     mgr.unload_all()
     assert not hasattr(app, "_demo_studio_launcher")
+
+
+def test_realistic_default_then_configure_placement() -> None:
+    """Objects are placed with defaults first, then selected and configured in stages."""
+    import json as _json
+
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    refreshed_types: list[list[str]] = []
+
+    class _MockDock:
+        def refresh_tabs(self, selected: list[dict[str, object]]) -> None:
+            refreshed_types.append([str(it.get("type", "")) for it in selected])
+
+    app.properties_dock = _MockDock()
+
+    cfg = replay.DemoReplayConfig(realistic_object_placement=True)
+    ctrl = replay.DemoReplayController(app, FARMHOUSE_ESK, speed=1.0, config=cfg)
+    ctrl._prepare_workspace()
+
+    checked_wall_default = False
+    checked_wall_configured = False
+    checked_door_default = False
+    checked_door_configured = False
+    checked_win_default = False
+    checked_win_configured = False
+    checked_room_default = False
+    checked_room_configured = False
+    checked_fixture_default = False
+    checked_fixture_configured = False
+
+    for step in ctrl.choreography.steps:
+        if step.act != 1:
+            continue
+        ctrl._begin_step(step)
+        ctrl._update_step(step, 0.5, 0.016)
+        ctrl._update_step(step, 1.0, 0.016)
+        ctrl._end_step(step)
+
+        if (
+            step.kind == "wall_segment"
+            and not checked_wall_default
+            and step.payload.get("will_configure")
+        ):
+            live_wall = canvas.walls[-1]
+            assert live_wall.exterior_wall is False
+            assert live_wall.footer is False
+            assert live_wall.width == pytest.approx(5.5)
+            checked_wall_default = True
+        elif step.kind == "configure_walls" and not checked_wall_configured:
+            first_seg = step.payload["segments"][0]
+            live_wall, _ = ctrl._wall_map[first_seg.source_wall.identifier]
+            assert live_wall.exterior_wall == first_seg.source_wall.exterior_wall
+            assert live_wall.footer == first_seg.source_wall.footer
+            assert live_wall.width == pytest.approx(first_seg.source_wall.width)
+            checked_wall_configured = True
+        elif (
+            step.kind == "place_opening"
+            and step.payload.get("kind") == "door"
+            and step.payload.get("will_configure")
+            and step.payload["opening"].door_type == "double"
+            and not checked_door_default
+        ):
+            _, live_door, _ = canvas.doors[-1]
+            assert live_door.door_type == "single"
+            assert live_door.width == pytest.approx(36.0)
+            checked_door_default = True
+        elif (
+            step.kind == "configure_opening"
+            and step.payload.get("kind") == "door"
+            and step.payload["opening"].door_type == "double"
+            and not checked_door_configured
+        ):
+            _, live_door, _ = ctrl._opening_map[step.payload["step_key"]]
+            assert live_door.door_type == "double"
+            assert live_door.width == pytest.approx(60.0)
+            checked_door_configured = True
+        elif (
+            step.kind == "place_opening"
+            and step.payload.get("kind") == "window"
+            and step.payload.get("will_configure")
+            and step.payload["opening"].window_type == "casement"
+            and not checked_win_default
+        ):
+            _, live_win, _ = canvas.windows[-1]
+            assert live_win.window_type == "sliding"
+            assert live_win.width == pytest.approx(48.0)
+            checked_win_default = True
+        elif (
+            step.kind == "configure_opening"
+            and step.payload.get("kind") == "window"
+            and step.payload["opening"].window_type == "casement"
+            and not checked_win_configured
+        ):
+            _, live_win, _ = ctrl._opening_map[step.payload["step_key"]]
+            assert live_win.window_type == "casement"
+            assert live_win.width == pytest.approx(36.0)
+            checked_win_configured = True
+        elif (
+            step.kind == "place_room"
+            and step.payload.get("will_configure")
+            and not checked_room_default
+        ):
+            live_rm = canvas.rooms[-1]
+            assert live_rm.name == ""
+            assert live_rm.floor_pattern == "none"
+            checked_room_default = True
+        elif step.kind == "configure_room" and not checked_room_configured:
+            live_rm = ctrl._room_step_map[step.payload["step_key"]]
+            assert live_rm.name == step.payload["room"].name
+            assert live_rm.floor_pattern == step.payload["room"].floor_pattern
+            checked_room_configured = True
+        elif (
+            step.kind == "place_fixture"
+            and step.payload.get("will_configure")
+            and abs(step.payload["fixture"].rotation % 360.0) > 1.0
+            and not checked_fixture_default
+        ):
+            live_fx = canvas.fixtures[-1]
+            assert live_fx.rotation == pytest.approx(0.0)
+            checked_fixture_default = True
+        elif (
+            step.kind == "configure_fixture"
+            and abs(step.payload["fixture"].rotation % 360.0) > 1.0
+            and not checked_fixture_configured
+        ):
+            live_fx = ctrl._fixture_map[step.payload["step_key"]]
+            assert live_fx.rotation == pytest.approx(step.payload["fixture"].rotation % 360.0)
+            checked_fixture_configured = True
+
+    assert all(
+        (
+            checked_wall_default,
+            checked_wall_configured,
+            checked_door_default,
+            checked_door_configured,
+            checked_win_default,
+            checked_win_configured,
+            checked_room_default,
+            checked_room_configured,
+            checked_fixture_default,
+            checked_fixture_configured,
+        )
+    )
+    assert sum(len(ws) for ws in canvas.wall_sets) == 12
+    assert len(canvas.doors) == 5
+    assert len(canvas.windows) == 3
+    assert len(canvas.rooms) == 6
+    assert len(canvas.fixtures) == 21
+    assert len(canvas.roofs) == 1
+
+    flat_refreshed = {t for group in refreshed_types for t in group}
+    assert {"wall", "door", "window", "room", "fixture"}.issubset(flat_refreshed)
+
+    # Disabling realistic placement skips all configure_* steps
+    direct_cfg = replay.DemoReplayConfig(realistic_object_placement=False)
+    direct_choreo = replay.build_demo_choreography(ctrl.snapshot, direct_cfg)
+    assert not any(st.kind.startswith("configure_") for st in direct_choreo.steps)
+    assert _json.dumps(len(direct_choreo.steps))  # sanity check
+
+
+def test_timing_export_formats_and_wall_clock_scaling(tmp_path: Path) -> None:
+    """Planned and recorded timing exports support JSON, CSV, TXT, and SRT."""
+    import csv as _csv
+    import json as _json
+
+    snap = replay.load_demo_snapshot(FARMHOUSE_ESK)
+    cfg = replay.DemoReplayConfig(
+        act1_target_sec=30.0,
+        act2_target_sec=15.0,
+        act3_target_sec=5.0,
+    )
+    choreo = replay.build_demo_choreography(snap, cfg)
+
+    half_speed_recs = replay.compute_planned_timing_records(choreo, speed=0.5)
+    assert half_speed_recs
+    assert half_speed_recs[-1].end_sec == pytest.approx(100.0, abs=0.2)
+    assert half_speed_recs[-1].demo_end_sec == pytest.approx(50.0, abs=0.1)
+
+    json_path = replay.export_timing_records(
+        half_speed_recs, tmp_path / "timings.json", metadata={"plan": "farmhouse"}
+    )
+    data = _json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["metadata"]["plan"] == "farmhouse"
+    assert data["total_runtime_sec"] == pytest.approx(100.0, abs=0.2)
+    assert len(data["phases"]) == len(half_speed_recs)
+    assert set(data["act_totals"].keys()) == {"1", "2", "3"}
+
+    csv_path = replay.export_timing_records(half_speed_recs, tmp_path / "timings.csv")
+    with csv_path.open("r", encoding="utf-8") as fh:
+        rows = list(_csv.DictReader(fh))
+    assert len(rows) == len(half_speed_recs)
+    assert float(rows[-1]["end_sec"]) == pytest.approx(100.0, abs=0.2)
+
+    txt_path = replay.export_timing_records(half_speed_recs, tmp_path / "timings.txt")
+    txt = txt_path.read_text(encoding="utf-8")
+    assert "Timestamp Breakdown" in txt
+    assert "=== Chapters ===" in txt
+    assert "00:00 Act 1 —" in txt
+
+    srt_path = replay.export_timing_records(half_speed_recs, tmp_path / "timings.srt")
+    srt = srt_path.read_text(encoding="utf-8")
+    assert "1\n00:00:00,000 --> " in srt
+    assert "Act 1:" in srt
+
+    # Auto-export on controller finish
+    auto_out = tmp_path / "auto_timings.json"
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    ctrl = replay.DemoReplayController(
+        app,
+        FARMHOUSE_ESK,
+        speed=0.5,
+        config=replay.DemoReplayConfig(
+            act1_target_sec=30.0,
+            act2_target_sec=15.0,
+            act3_target_sec=5.0,
+            timing_export_path=auto_out,
+        ),
+    )
+    ctrl._wall_elapsed = 42.0
+    ctrl._demo_elapsed = 21.0
+    ctrl._active_phase_key = (1, "2D Drafting — Exterior Walls")
+    ctrl._active_phase_wall_start = 0.0
+    ctrl._active_phase_start = 0.0
+    ctrl._finish_replay()
+    assert auto_out.is_file()
+    auto_data = _json.loads(auto_out.read_text(encoding="utf-8"))
+    assert auto_data["metadata"]["recorded"] is True
+    assert auto_data["total_runtime_sec"] == pytest.approx(42.0, abs=0.05)

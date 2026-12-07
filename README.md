@@ -23,8 +23,10 @@ pip install -e .
 - **Floating Demo Studio GUI**: Open **Tools → Demo Studio...** (or press `Ctrl+Alt+D`). Drag the floating control window onto a second monitor or outside your OBS capture crop.
   - **Plan Picker**: Select bundled demo/QA `.esk` plans or browse for any custom `.esk` / `.xml` file.
   - **Transport & Act Jump**: Play / Pause, Restart, Stop, or jump directly to **Act 1 (2D)**, **Act 2 (3D)**, or **Act 3 (.glb)**.
-  - **Live Speed Control**: Drag the speed slider (`0.25×` – `4.0×`) or click quick speed presets while recording.
+  - **Live Speed Control**: Drag the speed slider (`0.1×` – `4.0×`) or click quick speed presets while recording. Default pacing (`1.0×`) is tuned for comfortable real-time viewing.
+  - **Realistic Object Placement**: Optionally place default walls, doors, windows, rooms, stairs, and fixtures first, then select them and apply target properties/finishes via the Properties Dock.
   - **Per-Act Target Durations & Clean Capture Mode**: Configure target seconds for each act and hide canvas status pills so the recorded window stays spotless.
+  - **Timing Export**: Copy timestamp breakdowns or export recorded/planned timings as `.json`, `.csv`, `.txt` (with YouTube chapters), or `.srt`.
 - **CLI Mode**:
   ```bash
   python3 run_dev.py --demo-replay
@@ -32,5 +34,5 @@ pip install -e .
   ```
 - **Keyboard Shortcuts (during demo playback)**:
   - `Space`: Pause / Resume
-  - `Up` / `Down`: Step speed (`0.25×` – `4.0×`)
+  - `Up` / `Down`: Step speed (`0.1×` – `4.0×`)
   - `Escape`: Stop / Abort cleanly

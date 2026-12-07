@@ -10,7 +10,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, Gtk  # noqa: E402
 
 from EstiSketch.Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 
@@ -20,17 +20,22 @@ from .replay import (  # noqa: E402
     DemoProgressState,
     DemoReplayConfig,
     DemoReplayController,
+    MAX_SPEED,
+    MIN_SPEED,
     TARGET_ACT1_SEC,
     TARGET_ACT2_SEC,
     TARGET_ACT3_SEC,
+    build_demo_choreography,
+    compute_planned_timing_records,
     discover_demo_plans,
+    export_timing_records,
     format_timestamp,
     format_timestamp_report,
     load_demo_snapshot,
     resolve_demo_plan_path,
 )
 
-_SPEED_PRESETS: tuple[float, ...] = (0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
+_SPEED_PRESETS: tuple[float, ...] = (0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
 
 
 def summarize_plan_file(plan_path: str | Path) -> str:
@@ -71,6 +76,8 @@ class DemoStudioWindow(Gtk.Window):
         self._selected_plan_path: Path | None = None
         self._syncing_controls: bool = False
         self._last_ui_sync: float = 0.0
+        self._last_timing_records: list[ActTimingRecord] = []
+        self._last_timing_is_recorded: bool = False
 
         self._build_ui()
         self._attach_shortcuts()
@@ -192,7 +199,8 @@ class DemoStudioWindow(Gtk.Window):
         self._phase_label.set_hexpand(True)
         status_row.append(self._phase_label)
 
-        self._clock_label = Gtk.Label(label="00:00.0 / 01:07.3")
+        default_total = TARGET_ACT1_SEC + TARGET_ACT2_SEC + TARGET_ACT3_SEC
+        self._clock_label = Gtk.Label(label=f"00:00.0 / {format_timestamp(default_total)}")
         self._clock_label.add_css_class("monospace")
         status_row.append(self._clock_label)
         box.append(status_row)
@@ -227,7 +235,7 @@ class DemoStudioWindow(Gtk.Window):
         speed_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         speed_row.append(Gtk.Label(label="Speed:"))
         self._speed_scale = Gtk.Scale.new_with_range(
-            Gtk.Orientation.HORIZONTAL, 0.25, 4.0, 0.05
+            Gtk.Orientation.HORIZONTAL, MIN_SPEED, MAX_SPEED, 0.05
         )
         self._speed_scale.set_value(1.0)
         self._speed_scale.set_draw_value(False)
@@ -252,14 +260,16 @@ class DemoStudioWindow(Gtk.Window):
 
         act_grid = Gtk.Grid(column_spacing=8, row_spacing=4)
         self._act1_spin = self._add_act_spin(
-            act_grid, 0, "Act 1 (2D s):", TARGET_ACT1_SEC, 5.0, 120.0
+            act_grid, 0, "Act 1 (2D s):", TARGET_ACT1_SEC, 5.0, 600.0
         )
         self._act2_spin = self._add_act_spin(
-            act_grid, 1, "Act 2 (3D s):", TARGET_ACT2_SEC, 5.0, 90.0
+            act_grid, 1, "Act 2 (3D s):", TARGET_ACT2_SEC, 5.0, 300.0
         )
         self._act3_spin = self._add_act_spin(
-            act_grid, 2, "Act 3 (.glb s):", TARGET_ACT3_SEC, 3.0, 30.0
+            act_grid, 2, "Act 3 (.glb s):", TARGET_ACT3_SEC, 3.0, 120.0
         )
+        for spin in (self._act1_spin, self._act2_spin, self._act3_spin):
+            spin.connect("value-changed", self._on_timing_config_changed)
         box.append(act_grid)
 
         return frame
@@ -312,6 +322,13 @@ class DemoStudioWindow(Gtk.Window):
         self._clean_capture_check.connect("toggled", self._on_display_option_toggled)
         box.append(self._clean_capture_check)
 
+        self._realistic_placement_check = Gtk.CheckButton(
+            label="Place Default Objects First, Then Configure Properties"
+        )
+        self._realistic_placement_check.set_active(True)
+        self._realistic_placement_check.connect("toggled", self._on_display_option_toggled)
+        box.append(self._realistic_placement_check)
+
         return frame
 
     def _build_timestamps_section(self) -> Gtk.Expander:
@@ -328,15 +345,28 @@ class DemoStudioWindow(Gtk.Window):
         self._timestamp_view.set_editable(False)
         self._timestamp_view.set_monospace(True)
         self._timestamp_view.get_buffer().set_text(
-            "Run a demo to capture exact act timestamps here."
+            "Run a demo to capture exact act timestamps here (or export planned timings anytime)."
         )
         scroll.set_child(self._timestamp_view)
         box.append(scroll)
 
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._export_status_label = Gtk.Label(label="")
+        self._export_status_label.set_xalign(0.0)
+        self._export_status_label.set_hexpand(True)
+        self._export_status_label.set_ellipsize(3)
+        self._export_status_label.add_css_class("dim-label")
+        btn_row.append(self._export_status_label)
+
         copy_btn = Gtk.Button(label="Copy Timestamps")
-        copy_btn.set_halign(Gtk.Align.END)
         copy_btn.connect("clicked", self._on_copy_timestamps)
-        box.append(copy_btn)
+        btn_row.append(copy_btn)
+
+        export_btn = Gtk.Button(label="Export Timestamps...")
+        export_btn.set_tooltip_text("Save timing breakdown as .json, .csv, .txt, or .srt")
+        export_btn.connect("clicked", self._on_export_timestamps)
+        btn_row.append(export_btn)
+        box.append(btn_row)
 
         self._timestamps_expander = expander
         return expander
@@ -356,13 +386,13 @@ class DemoStudioWindow(Gtk.Window):
             if self._controller is not None:
                 self._controller.adjust_speed(+1)
             else:
-                self._set_speed_value(min(4.0, self._speed_scale.get_value() + 0.25))
+                self._set_speed_value(min(MAX_SPEED, self._speed_scale.get_value() + 0.25))
             return True
         if keyval == Gdk.KEY_Down:
             if self._controller is not None:
                 self._controller.adjust_speed(-1)
             else:
-                self._set_speed_value(max(0.25, self._speed_scale.get_value() - 0.25))
+                self._set_speed_value(max(MIN_SPEED, self._speed_scale.get_value() - 0.25))
             return True
         if keyval == Gdk.KEY_Escape:
             self._on_stop_clicked(self._stop_btn)
@@ -377,10 +407,15 @@ class DemoStudioWindow(Gtk.Window):
             show_virtual_cursor=bool(self._cursor_check.get_active()),
             show_snap_badges=bool(self._snap_check.get_active()),
             show_canvas_status_pill=not bool(self._clean_capture_check.get_active()),
+            realistic_object_placement=bool(self._realistic_placement_check.get_active()),
         )
 
     def _set_selected_plan(self, path: Path) -> None:
-        self._selected_plan_path = path.resolve()
+        resolved = path.resolve()
+        if self._selected_plan_path != resolved:
+            self._last_timing_records = []
+            self._last_timing_is_recorded = False
+        self._selected_plan_path = resolved
         self._plan_path_label.set_text(self._selected_plan_path.name)
         self._plan_path_label.set_tooltip_text(str(self._selected_plan_path))
         self._plan_info_label.set_text(summarize_plan_file(self._selected_plan_path))
@@ -421,6 +456,7 @@ class DemoStudioWindow(Gtk.Window):
             self._cursor_check.set_active(ctrl.config.show_virtual_cursor)
             self._snap_check.set_active(ctrl.config.show_snap_badges)
             self._clean_capture_check.set_active(not ctrl.config.show_canvas_status_pill)
+            self._realistic_placement_check.set_active(ctrl.config.realistic_object_placement)
         finally:
             self._syncing_controls = False
         self._apply_state_to_ui(ctrl.get_progress_state())
@@ -476,7 +512,7 @@ class DemoStudioWindow(Gtk.Window):
             ctrl.jump_to_act(act_number)
 
     def _set_speed_value(self, speed: float) -> None:
-        clamped = max(0.25, min(4.0, float(speed)))
+        clamped = max(MIN_SPEED, min(MAX_SPEED, float(speed)))
         self._syncing_controls = True
         try:
             self._speed_scale.set_value(clamped)
@@ -485,6 +521,8 @@ class DemoStudioWindow(Gtk.Window):
             self._syncing_controls = False
         if self._controller is not None:
             self._controller.set_speed(clamped)
+        else:
+            self._refresh_idle_clock()
 
     def _on_speed_scale_changed(self, scale: Gtk.Scale) -> None:
         val = float(scale.get_value())
@@ -493,6 +531,23 @@ class DemoStudioWindow(Gtk.Window):
             return
         if self._controller is not None:
             self._controller.set_speed(val)
+        else:
+            self._refresh_idle_clock()
+
+    def _on_timing_config_changed(self, _spin: Gtk.SpinButton) -> None:
+        if self._syncing_controls:
+            return
+        if self._controller is None or not self._controller.get_progress_state().running:
+            self._refresh_idle_clock()
+
+    def _refresh_idle_clock(self) -> None:
+        speed = max(MIN_SPEED, float(self._speed_scale.get_value()))
+        total_demo = (
+            float(self._act1_spin.get_value())
+            + float(self._act2_spin.get_value())
+            + float(self._act3_spin.get_value())
+        )
+        self._clock_label.set_text(f"00:00.0 / {format_timestamp(total_demo / speed)}")
 
     def _on_display_option_toggled(self, _chk: Gtk.CheckButton) -> None:
         if self._syncing_controls:
@@ -521,6 +576,15 @@ class DemoStudioWindow(Gtk.Window):
             self._play_pause_btn.set_label("Play")
             self._stop_btn.set_sensitive(False)
             self._phase_label.set_text("Stopped" if state.aborted else "Ready")
+            if state.aborted and self._controller is not None:
+                recs = self._controller.get_timing_records()
+                if recs:
+                    self._last_timing_records = recs
+                    self._last_timing_is_recorded = True
+                    self._timestamp_view.get_buffer().set_text(
+                        format_timestamp_report(recs)
+                    )
+                    self._timestamps_expander.set_expanded(True)
 
         self._clock_label.set_text(
             f"{format_timestamp(state.elapsed_sec)} / {format_timestamp(state.total_sec)}"
@@ -536,6 +600,8 @@ class DemoStudioWindow(Gtk.Window):
                 self._syncing_controls = False
 
     def _on_controller_finished(self, records: list[ActTimingRecord]) -> None:
+        self._last_timing_records = list(records)
+        self._last_timing_is_recorded = True
         report = format_timestamp_report(records)
         self._timestamp_view.get_buffer().set_text(report)
         self._timestamps_expander.set_expanded(True)
@@ -543,9 +609,96 @@ class DemoStudioWindow(Gtk.Window):
     def _on_copy_timestamps(self, _btn: Gtk.Button) -> None:
         buf = self._timestamp_view.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        if not self._last_timing_records and self._selected_plan_path is not None:
+            recs, _ = self._get_exportable_timings()
+            if recs:
+                text = format_timestamp_report(recs)
         display = Gdk.Display.get_default()
         if display is not None:
             display.get_clipboard().set(text)
+            self._export_status_label.set_text("Copied timestamps to clipboard")
+
+    def _get_exportable_timings(self) -> tuple[list[ActTimingRecord], bool]:
+        if (
+            self._controller is not None
+            and self._controller.plan_path == self._selected_plan_path
+        ):
+            recs = self._controller.get_timing_records()
+            if recs:
+                return recs, True
+        if self._last_timing_records:
+            return list(self._last_timing_records), self._last_timing_is_recorded
+        if self._selected_plan_path is None:
+            return [], False
+        snap = load_demo_snapshot(self._selected_plan_path)
+        cfg = self._current_config()
+        choreo = build_demo_choreography(snap, cfg)
+        speed = float(self._speed_scale.get_value())
+        return compute_planned_timing_records(choreo, speed=speed), False
+
+    def _on_export_timestamps(self, _btn: Gtk.Button) -> None:
+        records, is_recorded = self._get_exportable_timings()
+        if not records:
+            self._export_status_label.set_text("Select a floor plan first")
+            return
+
+        plan_stem = (
+            self._selected_plan_path.stem
+            if self._selected_plan_path is not None
+            else "demo"
+        )
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Export Demo Timings")
+        dlg.set_modal(True)
+        dlg.set_initial_name(f"{plan_stem}_timings.json")
+
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        for name, pattern in (
+            ("JSON Timing Data (*.json)", "*.json"),
+            ("CSV Spreadsheet (*.csv)", "*.csv"),
+            ("SubRip Subtitles (*.srt)", "*.srt"),
+            ("Text Report & Chapters (*.txt)", "*.txt"),
+        ):
+            flt = Gtk.FileFilter()
+            flt.set_name(name)
+            flt.add_pattern(pattern)
+            store.append(flt)
+        dlg.set_filters(store)
+
+        cfg = self._current_config()
+        speed = (
+            self._controller.speed
+            if self._controller is not None
+            else float(self._speed_scale.get_value())
+        )
+        metadata = {
+            "plan": self._selected_plan_path.name if self._selected_plan_path else "",
+            "plan_path": str(self._selected_plan_path or ""),
+            "speed": round(speed, 3),
+            "recorded": is_recorded,
+            "realistic_object_placement": cfg.realistic_object_placement,
+            "act_targets": {
+                "act1_sec": cfg.act1_target_sec,
+                "act2_sec": cfg.act2_target_sec,
+                "act3_sec": cfg.act3_target_sec,
+            },
+        }
+
+        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            try:
+                gfile = obj.save_finish(result)
+            except Exception:
+                return
+            out_path = gfile.get_path() if gfile is not None else None
+            if not out_path:
+                return
+            try:
+                saved = export_timing_records(records, out_path, metadata=metadata)
+                self._export_status_label.set_text(f"Exported {saved.name}")
+            except OSError as exc:
+                self._export_status_label.set_text(f"Export failed: {exc}")
+
+        dlg.save(self, None, _on_done, None)
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         if self._controller is not None:
