@@ -16,8 +16,11 @@ import csv
 import io
 import json
 import math
+import os
 from pathlib import Path
+import sys
 import time
+import traceback
 from typing import Any, Callable, Sequence
 
 import EstiSketch
@@ -176,13 +179,31 @@ def ease_in_out(u: float) -> float:
 def _estisketch_search_roots() -> list[Path]:
     """Return candidate root directories where EstiSketch plans may live."""
     pkg_dir = Path(EstiSketch.__file__).resolve().parent
-    roots: list[Path] = []
-    for cand in (
+    file_path = Path(__file__).resolve()
+    candidates: list[Path] = [
         pkg_dir.parent.parent,
         pkg_dir,
-        Path(__file__).resolve().parents[2],
-    ):
-        if cand not in roots and cand.exists():
+        file_path.parent,
+    ]
+    for idx in (1, 2, 3):
+        if idx < len(file_path.parents):
+            candidates.append(file_path.parents[idx])
+    if len(file_path.parents) > 3:
+        candidates.append(file_path.parents[3] / "EstiSketch")
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass))
+    candidates.append(Path(sys.prefix) / "share" / "estisketch")
+    snap_root = os.environ.get("SNAP")
+    if snap_root:
+        candidates.append(Path(snap_root) / "share" / "estisketch")
+    candidates.append(Path("/app/share/estisketch"))
+    candidates.append(Path("/usr/share/estisketch"))
+
+    roots: list[Path] = []
+    for cand in candidates:
+        if cand not in roots and cand.is_dir():
             roots.append(cand)
     return roots
 
@@ -236,6 +257,19 @@ def discover_demo_plans() -> list[tuple[str, Path]]:
                 seen.add(resolved)
                 nice = path.stem.replace("_", " ").title()
                 found.append((f"[{prefix}] {nice}", resolved))
+
+    try:
+        from EstiSketch.sample_projects import discover_sample_projects
+
+        for sample in discover_sample_projects():
+            resolved = sample.path.resolve()
+            if resolved in seen or not resolved.is_file():
+                continue
+            seen.add(resolved)
+            prefix = "Demo" if "demo_houses" in sample.sample_id else "Sample"
+            found.append((f"[{prefix}] {sample.title}", resolved))
+    except Exception:
+        pass
 
     # Keep the default colonial plan at the top of the list when present.
     default_name = Path(DEFAULT_DEMO_REPLAY_PATH).name
@@ -2253,6 +2287,16 @@ class DemoReplayController:
         if hasattr(self.canvas, "queue_draw"):
             self.canvas.queue_draw()
 
+    def _reset_after_start_failure(self) -> None:
+        self._running = False
+        self._paused = False
+        self._aborted = True
+        self._stop_timer()
+        self._cancel_glb_dialog()
+        self._close_file_menu_if_open()
+        self._cleanup_ui_hooks()
+        self._notify_state_changed()
+
     def start(self) -> None:
         """Initialize workspace, attach shortcuts, and begin the 60 FPS replay loop."""
         if self._running:
@@ -2266,18 +2310,22 @@ class DemoReplayController:
         self._active_phase_start = 0.0
         self._active_phase_wall_start = 0.0
 
-        self._prepare_workspace()
-        self._attach_key_controller()
-        self._last_wall_clock = time.monotonic()
-        self._demo_elapsed = 0.0
-        self._wall_elapsed = 0.0
-        self._step_index = -1
-        self._advance_to_next_step()
-        self._notify_state_changed()
+        try:
+            self._prepare_workspace()
+            self._attach_key_controller()
+            self._last_wall_clock = time.monotonic()
+            self._demo_elapsed = 0.0
+            self._wall_elapsed = 0.0
+            self._step_index = -1
+            self._advance_to_next_step()
+            self._notify_state_changed()
 
-        from gi.repository import GLib  # noqa: WPS433
+            from gi.repository import GLib  # noqa: WPS433
 
-        self._timer_id = int(GLib.timeout_add(16, self._on_tick))
+            self._timer_id = int(GLib.timeout_add(16, self._on_tick))
+        except Exception:
+            self._reset_after_start_failure()
+            raise
 
     def restart(self) -> None:
         """Reset workspace, rebuild choreography with current config, and play from Act 1."""
@@ -2297,82 +2345,86 @@ class DemoReplayController:
             self.restart()
             return
 
-        was_running = self._running
-        if not was_running:
-            self._prepare_workspace()
-            self._attach_key_controller()
-            self._running = True
-            self._finished = False
-            self._aborted = False
-            self._phase_records.clear()
-            self._active_phase_key = None
-            self._active_phase_start = 0.0
-            self._active_phase_wall_start = 0.0
-            self._step_index = 0
-            self._step_elapsed = 0.0
-            self._step_initialized = False
-            self._demo_elapsed = 0.0
-            self._wall_elapsed = 0.0
-        else:
-            self._cancel_glb_dialog()
-            self._close_file_menu_if_open()
+        try:
+            was_running = self._running
+            if not was_running:
+                self._prepare_workspace()
+                self._attach_key_controller()
+                self._running = True
+                self._finished = False
+                self._aborted = False
+                self._phase_records.clear()
+                self._active_phase_key = None
+                self._active_phase_start = 0.0
+                self._active_phase_wall_start = 0.0
+                self._step_index = 0
+                self._step_elapsed = 0.0
+                self._step_initialized = False
+                self._demo_elapsed = 0.0
+                self._wall_elapsed = 0.0
+            else:
+                self._cancel_glb_dialog()
+                self._close_file_menu_if_open()
 
-        target_idx = next(
-            (i for i, st in enumerate(self.choreography.steps) if st.act == act_number),
-            len(self.choreography.steps),
-        )
-        if self._step_index > target_idx:
-            # Already past target act: rebuild cleanly from start up to target_idx.
-            self._cleanup_ui_hooks()
-            self._prepare_workspace()
-            self._attach_key_controller()
-            self._phase_records.clear()
-            self._active_phase_key = None
-            self._active_phase_start = 0.0
-            self._active_phase_wall_start = 0.0
-            self._step_index = 0
-            self._step_elapsed = 0.0
-            self._step_initialized = False
-            self._demo_elapsed = 0.0
-            self._wall_elapsed = 0.0
-
-        # Synchronously execute all prior Act 1 construction steps so 3D/export has full geometry.
-        while self._step_index < target_idx and self._step_index < len(self.choreography.steps):
-            step = self.choreography.steps[self._step_index]
-            if not self._step_initialized:
-                self._step_initialized = True
-                self._begin_step(step)
-            if step.act == 1 or step.kind in ("enter_3d", "toggle_roofs_3d"):
-                self._update_step(step, 1.0, 0.0)
-                self._end_step(step)
-            self._demo_elapsed += step.duration
-            self._advance_to_next_step(
-                boundary_elapsed=self._demo_elapsed,
-                wall_boundary_elapsed=0.0,
+            target_idx = next(
+                (i for i, st in enumerate(self.choreography.steps) if st.act == act_number),
+                len(self.choreography.steps),
             )
+            if self._step_index > target_idx:
+                # Already past target act: rebuild cleanly from start up to target_idx.
+                self._cleanup_ui_hooks()
+                self._prepare_workspace()
+                self._attach_key_controller()
+                self._phase_records.clear()
+                self._active_phase_key = None
+                self._active_phase_start = 0.0
+                self._active_phase_wall_start = 0.0
+                self._step_index = 0
+                self._step_elapsed = 0.0
+                self._step_initialized = False
+                self._demo_elapsed = 0.0
+                self._wall_elapsed = 0.0
 
-        # Reset recording timestamps to 00:00.0 for the jumped-to act.
-        self._phase_records.clear()
-        self._wall_elapsed = 0.0
-        self._active_phase_wall_start = 0.0
-        self._active_phase_start = self._demo_elapsed
+            # Synchronously execute all prior Act 1 construction steps so 3D/export has full geometry.
+            while self._step_index < target_idx and self._step_index < len(self.choreography.steps):
+                step = self.choreography.steps[self._step_index]
+                if not self._step_initialized:
+                    self._step_initialized = True
+                    self._begin_step(step)
+                if step.act == 1 or step.kind in ("enter_3d", "toggle_roofs_3d"):
+                    self._update_step(step, 1.0, 0.0)
+                    self._end_step(step)
+                self._demo_elapsed += step.duration
+                self._advance_to_next_step(
+                    boundary_elapsed=self._demo_elapsed,
+                    wall_boundary_elapsed=0.0,
+                )
 
-        if act_number == 3:
-            btn_3d = getattr(self.app, "_view_mode_buttons", {}).get("3d")
-            if btn_3d is not None and not btn_3d.get_active():
-                btn_3d.set_active(True)
-            self._cursor_visible = False
-            self.viewport_3d.sync_from_canvas()
-            self.viewport_3d.demo_set_dollhouse_level(None)
-            self.viewport_3d.demo_set_roofs_visible(True)
-            self.viewport_3d.demo_set_auto_hide_roofs(False)
+            # Reset recording timestamps to 00:00.0 for the jumped-to act.
+            self._phase_records.clear()
+            self._wall_elapsed = 0.0
+            self._active_phase_wall_start = 0.0
+            self._active_phase_start = self._demo_elapsed
 
-        self._last_wall_clock = time.monotonic()
-        if self._timer_id is None:
-            from gi.repository import GLib  # noqa: WPS433
+            if act_number == 3:
+                btn_3d = getattr(self.app, "_view_mode_buttons", {}).get("3d")
+                if btn_3d is not None and not btn_3d.get_active():
+                    btn_3d.set_active(True)
+                self._cursor_visible = False
+                self.viewport_3d.sync_from_canvas()
+                self.viewport_3d.demo_set_dollhouse_level(None)
+                self.viewport_3d.demo_set_roofs_visible(True)
+                self.viewport_3d.demo_set_auto_hide_roofs(False)
 
-            self._timer_id = int(GLib.timeout_add(16, self._on_tick))
-        self._notify_state_changed()
+            self._last_wall_clock = time.monotonic()
+            if self._timer_id is None:
+                from gi.repository import GLib  # noqa: WPS433
+
+                self._timer_id = int(GLib.timeout_add(16, self._on_tick))
+            self._notify_state_changed()
+        except Exception:
+            self._reset_after_start_failure()
+            raise
 
     def _finalize_active_phase_record(self) -> None:
         if (
@@ -2756,41 +2808,49 @@ class DemoReplayController:
         self._demo_elapsed += dt
         self._click_pulse_age += raw_dt
 
-        while self._running and not self._aborted:
-            if self._step_index >= len(self.choreography.steps):
-                self._finish_replay()
-                return False
+        try:
+            while self._running and not self._aborted:
+                if self._step_index >= len(self.choreography.steps):
+                    self._finish_replay()
+                    return False
 
-            step = self.choreography.steps[self._step_index]
-            if not self._step_initialized:
-                self._step_initialized = True
-                self._step_elapsed = 0.0
-                self._begin_step(step)
+                step = self.choreography.steps[self._step_index]
+                if not self._step_initialized:
+                    self._step_initialized = True
+                    self._step_elapsed = 0.0
+                    self._begin_step(step)
 
-            self._step_elapsed += dt
-            u = 1.0 if step.duration <= 1e-6 else min(1.0, self._step_elapsed / step.duration)
-            ready_to_finish = self._update_step(step, u, dt)
+                self._step_elapsed += dt
+                u = 1.0 if step.duration <= 1e-6 else min(1.0, self._step_elapsed / step.duration)
+                ready_to_finish = self._update_step(step, u, dt)
 
-            if self._step_elapsed >= step.duration and ready_to_finish:
-                overflow = max(0.0, self._step_elapsed - step.duration)
-                wall_overflow = overflow / max(1e-6, self._speed)
-                boundary_elapsed = self._demo_elapsed - overflow
-                wall_boundary = max(
-                    self._active_phase_wall_start, self._wall_elapsed - wall_overflow
-                )
-                self._end_step(step)
-                self._advance_to_next_step(
-                    boundary_elapsed=boundary_elapsed,
-                    wall_boundary_elapsed=wall_boundary,
-                )
-                if overflow <= 1e-6:
-                    break
-                dt = overflow
-                continue
-            break
+                if self._step_elapsed >= step.duration and ready_to_finish:
+                    overflow = max(0.0, self._step_elapsed - step.duration)
+                    wall_overflow = overflow / max(1e-6, self._speed)
+                    boundary_elapsed = self._demo_elapsed - overflow
+                    wall_boundary = max(
+                        self._active_phase_wall_start, self._wall_elapsed - wall_overflow
+                    )
+                    self._end_step(step)
+                    self._advance_to_next_step(
+                        boundary_elapsed=boundary_elapsed,
+                        wall_boundary_elapsed=wall_boundary,
+                    )
+                    if overflow <= 1e-6:
+                        break
+                    dt = overflow
+                    continue
+                break
 
-        self._notify_state_changed()
-        return True
+            self._notify_state_changed()
+            return True
+        except Exception as exc:
+            traceback.print_exc()
+            self._timer_id = None
+            self.abort()
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Demo replay error: {exc}")
+            return False
 
     def _advance_to_next_step(
         self,

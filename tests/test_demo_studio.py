@@ -664,3 +664,127 @@ def test_start_countdown_delay_skip_and_cancel() -> None:
     assert countdown.active is False
     assert fired == []
     assert countdown.cancel() is False
+
+
+def test_demo_studio_window_no_plan_guards_and_idle_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Studio window disables playback without a plan and refreshes idle clock safely."""
+    from estisketch_demo_studio import studio_window
+
+    monkeypatch.setattr(studio_window, "discover_demo_plans", lambda: [])
+
+    def _raise_missing(_raw: str | None) -> Path:
+        raise FileNotFoundError("no plan")
+
+    monkeypatch.setattr(studio_window, "resolve_demo_plan_path", _raise_missing)
+
+    app = _HeadlessAppStub(_HeadlessCanvasStub())
+    win = studio_window.DemoStudioWindow(app)
+    try:
+        assert win._selected_plan_path is None
+        assert win._play_pause_btn.get_sensitive() is False
+        assert win._restart_btn.get_sensitive() is False
+        assert all(not btn.get_sensitive() for btn in win._jump_buttons)
+
+        win._on_play_pause_clicked(win._play_pause_btn)
+        assert win._countdown.active is False
+        assert win._countdown_timer_id is None
+        assert win._play_pause_btn.get_label() == "Play"
+        assert win._stop_btn.get_sensitive() is False
+
+        win._on_restart_clicked(win._restart_btn)
+        assert win._countdown.active is False
+        assert win._countdown_timer_id is None
+
+        win._on_jump_to_act(2)
+        assert win._countdown.active is False
+        assert win._countdown_timer_id is None
+
+        win._refresh_idle_clock()
+        win._set_speed_value(1.5)
+        assert "00:00.0 /" in win._clock_label.get_text()
+
+        win._set_selected_plan(FARMHOUSE_ESK)
+        assert win._play_pause_btn.get_sensitive() is True
+        assert win._restart_btn.get_sensitive() is True
+        assert all(btn.get_sensitive() for btn in win._jump_buttons)
+    finally:
+        win.destroy()
+
+
+def test_demo_studio_countdown_cancel_and_launch_failure_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Countdown cancel and launch errors reset the Studio UI instead of freezing."""
+    import time
+    from estisketch_demo_studio import studio_window
+
+    monkeypatch.setattr(
+        studio_window,
+        "discover_demo_plans",
+        lambda: [("[QA] Farmhouse", FARMHOUSE_ESK)],
+    )
+
+    app = _HeadlessAppStub(_HeadlessCanvasStub())
+    win = studio_window.DemoStudioWindow(app)
+    try:
+        win._start_delay_spin.set_value(3.0)
+        win._schedule_playback(lambda: None)
+        assert win._countdown.active is True
+        assert win._play_pause_btn.get_label() == "Start Now"
+        assert win._stop_btn.get_sensitive() is True
+
+        win._on_stop_clicked(win._stop_btn)
+        assert win._countdown.active is False
+        assert win._countdown_timer_id is None
+        assert win._phase_label.get_text() == "Ready"
+        assert win._play_pause_btn.get_label() == "Play"
+        assert win._stop_btn.get_sensitive() is False
+
+        def _failing_action() -> None:
+            raise RuntimeError("boom")
+
+        win._schedule_playback(_failing_action)
+        assert win._countdown.active is True
+        win._countdown._deadline = time.monotonic() - 1.0
+        assert win._on_countdown_tick() is False
+        assert win._countdown.active is False
+        assert win._countdown_timer_id is None
+        assert win._play_pause_btn.get_label() == "Play"
+        assert win._stop_btn.get_sensitive() is False
+        assert "Start failed: boom" in win._phase_label.get_text()
+
+        # Action that does not start a running controller also resets cleanly
+        win._schedule_playback(lambda: None)
+        win._countdown._deadline = time.monotonic() - 1.0
+        assert win._on_countdown_tick() is False
+        assert win._play_pause_btn.get_label() == "Play"
+        assert win._stop_btn.get_sensitive() is False
+        assert win._phase_label.get_text() == "Ready"
+    finally:
+        win.destroy()
+
+
+def test_replay_controller_on_tick_exception_aborts_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unhandled errors inside _on_tick abort playback and restore canvas config."""
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    ctrl = replay.DemoReplayController(app, FARMHOUSE_ESK, speed=1.0)
+    ctrl._prepare_workspace()
+    assert app._demo_mode_active is True
+    assert canvas.config.WALL_NEAR_FOOT_BEHAVIOR == "auto"
+
+    ctrl._running = True
+    ctrl._step_index = 0
+    ctrl._last_wall_clock = 0.0
+
+    def _boom(_step: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ctrl, "_begin_step", _boom)
+    assert ctrl._on_tick() is False
+    assert ctrl._aborted is True
+    assert ctrl._running is False
+    assert app._demo_mode_active is False
+    assert canvas.config.WALL_NEAR_FOOT_BEHAVIOR == "prompt"

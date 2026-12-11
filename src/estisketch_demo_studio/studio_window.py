@@ -97,6 +97,7 @@ class DemoStudioWindow(Gtk.Window):
                 self._set_selected_plan(resolve_demo_plan_path(DEFAULT_DEMO_REPLAY_PATH))
             except FileNotFoundError:
                 self._plan_info_label.set_text("Choose an .esk or .xml floor plan to begin.")
+        self._update_transport_sensitivity()
 
     def _build_ui(self) -> None:
         scroller = Gtk.ScrolledWindow()
@@ -235,6 +236,7 @@ class DemoStudioWindow(Gtk.Window):
 
         jump_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         jump_row.set_homogeneous(True)
+        self._jump_buttons: list[Gtk.Button] = []
         for act_num, lbl in (
             (1, "Jump: Act 1 (2D)"),
             (2, "Jump: Act 2 (3D)"),
@@ -242,6 +244,7 @@ class DemoStudioWindow(Gtk.Window):
         ):
             jbtn = Gtk.Button(label=lbl)
             jbtn.connect("clicked", lambda _b, a=act_num: self._on_jump_to_act(a))
+            self._jump_buttons.append(jbtn)
             jump_row.append(jbtn)
         box.append(jump_row)
 
@@ -435,6 +438,19 @@ class DemoStudioWindow(Gtk.Window):
             realistic_object_placement=bool(self._realistic_placement_check.get_active()),
         )
 
+    def _has_valid_plan(self) -> bool:
+        return self._selected_plan_path is not None and self._selected_plan_path.is_file()
+
+    def _update_transport_sensitivity(self) -> None:
+        has_plan = self._has_valid_plan()
+        is_active = self._countdown.active or (
+            self._controller is not None and self._controller.get_progress_state().running
+        )
+        self._play_pause_btn.set_sensitive(has_plan or is_active)
+        self._restart_btn.set_sensitive(has_plan)
+        for jbtn in self._jump_buttons:
+            jbtn.set_sensitive(has_plan)
+
     def _set_selected_plan(self, path: Path) -> None:
         resolved = path.resolve()
         if self._selected_plan_path != resolved:
@@ -444,6 +460,7 @@ class DemoStudioWindow(Gtk.Window):
         self._plan_path_label.set_text(self._selected_plan_path.name)
         self._plan_path_label.set_tooltip_text(str(self._selected_plan_path))
         self._plan_info_label.set_text(summarize_plan_file(self._selected_plan_path))
+        self._update_transport_sensitivity()
 
     def _on_preset_selected(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
         idx = int(dropdown.get_selected())
@@ -451,6 +468,7 @@ class DemoStudioWindow(Gtk.Window):
             self._set_selected_plan(self._preset_entries[idx][1])
 
     def _on_browse_clicked(self, _btn: Gtk.Button) -> None:
+        self._cancel_countdown(reset_ui=True)
         flt = Gtk.FileFilter()
         flt.set_name("EstiSketch Projects (*.esk, *.xml)")
         flt.add_pattern("*.esk")
@@ -513,35 +531,73 @@ class DemoStudioWindow(Gtk.Window):
                 pass
             self._countdown_timer_id = None
 
+    def _reset_idle_ui(
+        self, phase_text: str = "Ready", *, hint: str | None = None
+    ) -> None:
+        self._play_pause_btn.set_label("Play")
+        self._stop_btn.set_sensitive(False)
+        self._phase_label.set_text(phase_text)
+        self._progress_bar.set_fraction(0.0)
+        self._refresh_idle_clock()
+        if self._was_auto_minimized:
+            self._was_auto_minimized = False
+            self.present()
+        self._update_transport_sensitivity()
+        if hint:
+            canvas = getattr(self._app, "canvas", None)
+            if canvas is not None and hasattr(canvas, "update_hint"):
+                canvas.update_hint(hint)
+
     def _cancel_countdown(self, *, reset_ui: bool = True) -> bool:
         self._stop_countdown_timer()
         was_active = self._countdown.cancel()
         if was_active and reset_ui:
-            self._play_pause_btn.set_label("Play")
-            self._stop_btn.set_sensitive(False)
-            self._phase_label.set_text("Ready")
-            self._progress_bar.set_fraction(0.0)
-            self._refresh_idle_clock()
-            canvas = getattr(self._app, "canvas", None)
-            if canvas is not None and hasattr(canvas, "update_hint"):
-                canvas.update_hint("Demo start cancelled")
+            self._reset_idle_ui("Ready", hint="Demo start cancelled")
         return was_active
 
     def _launch_playback_action(self, action: Callable[[], None]) -> None:
+        if not self._has_valid_plan():
+            self._reset_idle_ui(
+                "Select a floor plan first (click Browse...)",
+                hint="Demo Studio: choose a floor plan first",
+            )
+            return
         if self._auto_minimize_check.get_active():
             self.minimize()
             self._was_auto_minimized = True
             main_win = getattr(self._app, "window", None)
             if main_win is not None and hasattr(main_win, "present"):
                 main_win.present()
-        action()
+        try:
+            action()
+        except Exception as exc:
+            self._reset_idle_ui(
+                f"Start failed: {exc}",
+                hint=f"Demo failed to start: {exc}",
+            )
+            return
+        if self._controller is None or not self._controller.get_progress_state().running:
+            self._reset_idle_ui("Ready")
 
     def _schedule_playback(self, action: Callable[[], None]) -> None:
         self._cancel_countdown(reset_ui=False)
+        if not self._has_valid_plan():
+            self._reset_idle_ui(
+                "Select a floor plan first (click Browse...)",
+                hint="Demo Studio: choose a floor plan first",
+            )
+            return
         delay = float(self._start_delay_spin.get_value())
-        started = self._countdown.begin(
-            delay, lambda: self._launch_playback_action(action)
-        )
+        try:
+            started = self._countdown.begin(
+                delay, lambda: self._launch_playback_action(action)
+            )
+        except Exception as exc:
+            self._reset_idle_ui(
+                f"Start failed: {exc}",
+                hint=f"Demo failed to start: {exc}",
+            )
+            return
         if not started:
             return
         self._play_pause_btn.set_label("Start Now")
@@ -550,31 +606,54 @@ class DemoStudioWindow(Gtk.Window):
             f"Starting in {delay:.1f}s — move Studio window out of frame..."
         )
         self._progress_bar.set_fraction(0.0)
+        self._update_transport_sensitivity()
         canvas = getattr(self._app, "canvas", None)
         if canvas is not None and hasattr(canvas, "update_hint"):
             canvas.update_hint(f"Demo starting in {delay:.0f}s...")
         self._countdown_timer_id = int(GLib.timeout_add(100, self._on_countdown_tick))
 
     def _on_countdown_tick(self) -> bool:
-        done, remaining = self._countdown.tick()
-        if done:
+        if not self._countdown.active:
             self._countdown_timer_id = None
+            return False
+        rem = self._countdown.remaining()
+        if rem <= 1e-6:
+            self._countdown_timer_id = None
+            try:
+                self._countdown.tick()
+            except Exception as exc:
+                self._reset_idle_ui(
+                    f"Start failed: {exc}",
+                    hint=f"Demo failed to start: {exc}",
+                )
             return False
         total = max(0.001, self._countdown.duration_sec)
         self._phase_label.set_text(
-            f"Starting in {remaining:.1f}s — move Studio window out of frame..."
+            f"Starting in {rem:.1f}s — move Studio window out of frame..."
         )
-        self._progress_bar.set_fraction(max(0.0, min(1.0, 1.0 - remaining / total)))
+        self._progress_bar.set_fraction(max(0.0, min(1.0, 1.0 - rem / total)))
         return True
 
     def _on_play_pause_clicked(self, _btn: Gtk.Button) -> None:
         if self._countdown.active:
             self._stop_countdown_timer()
-            self._countdown.trigger_now()
+            try:
+                self._countdown.trigger_now()
+            except Exception as exc:
+                self._reset_idle_ui(
+                    f"Start failed: {exc}",
+                    hint=f"Demo failed to start: {exc}",
+                )
             return
         ctrl = self._controller
         if ctrl is not None and ctrl.get_progress_state().running:
             ctrl.toggle_pause()
+            return
+        if not self._has_valid_plan():
+            self._reset_idle_ui(
+                "Select a floor plan first (click Browse...)",
+                hint="Demo Studio: choose a floor plan first",
+            )
             return
         if ctrl is not None:
             ctrl.abort()
@@ -590,6 +669,12 @@ class DemoStudioWindow(Gtk.Window):
         self._cancel_countdown(reset_ui=False)
         if self._controller is not None:
             self._controller.abort()
+        if not self._has_valid_plan():
+            self._reset_idle_ui(
+                "Select a floor plan first (click Browse...)",
+                hint="Demo Studio: choose a floor plan first",
+            )
+            return
 
         def _start_new() -> None:
             new_ctrl = self._ensure_controller()
@@ -603,6 +688,8 @@ class DemoStudioWindow(Gtk.Window):
             return
         if self._controller is not None:
             self._controller.abort()
+        else:
+            self._reset_idle_ui("Ready")
 
     def _on_jump_to_act(self, act_number: int) -> None:
         def _do_jump() -> None:
@@ -617,7 +704,18 @@ class DemoStudioWindow(Gtk.Window):
 
         if self._controller is not None and self._controller.get_progress_state().running:
             self._cancel_countdown(reset_ui=False)
-            _do_jump()
+            try:
+                _do_jump()
+            except Exception as exc:
+                self._reset_idle_ui(
+                    f"Start failed: {exc}",
+                    hint=f"Demo failed to start: {exc}",
+                )
+        elif not self._has_valid_plan():
+            self._reset_idle_ui(
+                "Select a floor plan first (click Browse...)",
+                hint="Demo Studio: choose a floor plan first",
+            )
         else:
             self._schedule_playback(_do_jump)
 
@@ -657,10 +755,6 @@ class DemoStudioWindow(Gtk.Window):
             + float(self._act2_spin.get_value())
             + float(self._act3_spin.get_value())
         )
-        if (state.finished or state.aborted) and self._was_auto_minimized:
-            self._was_auto_minimized = False
-            self.present()
-
         self._clock_label.set_text(f"00:00.0 / {format_timestamp(total_demo / speed)}")
 
     def _on_display_option_toggled(self, _chk: Gtk.CheckButton) -> None:
@@ -716,6 +810,7 @@ class DemoStudioWindow(Gtk.Window):
                 self._speed_label.set_text(f"{state.speed:.2f}×")
             finally:
                 self._syncing_controls = False
+        self._update_transport_sensitivity()
 
     def _on_controller_finished(self, records: list[ActTimingRecord]) -> None:
         self._last_timing_records = list(records)
@@ -755,6 +850,7 @@ class DemoStudioWindow(Gtk.Window):
         return compute_planned_timing_records(choreo, speed=speed), False
 
     def _on_export_timestamps(self, _btn: Gtk.Button) -> None:
+        self._cancel_countdown(reset_ui=True)
         records, is_recorded = self._get_exportable_timings()
         if not records:
             self._export_status_label.set_text("Select a floor plan first")
