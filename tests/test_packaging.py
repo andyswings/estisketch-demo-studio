@@ -42,7 +42,9 @@ def test_build_addon_archive_contents(tmp_path: Path) -> None:
         "README.md",
         "src/estisketch_demo_studio/__init__.py",
         "src/estisketch_demo_studio/plugin.py",
+        "src/estisketch_demo_studio/pro_helpers.py",
         "src/estisketch_demo_studio/replay.py",
+        "src/estisketch_demo_studio/scenarios.py",
         "src/estisketch_demo_studio/studio_window.py",
     }
 

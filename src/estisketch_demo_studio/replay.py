@@ -18,7 +18,9 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import time
 import traceback
 from typing import Any, Callable, Sequence
@@ -168,6 +170,7 @@ class DemoProgressState:
     elapsed_sec: float
     total_sec: float
     fraction: float
+    cue_label: str = ""
 
 
 def ease_in_out(u: float) -> float:
@@ -2076,7 +2079,7 @@ def _copy_fixture_properties(src: Fixture, dst: Fixture) -> None:
 
 
 class DemoReplayController:
-    """Non-blocking 60 FPS state machine driving the 3-act promo demo."""
+    """Non-blocking 60 FPS state machine driving promo and Pro walkthrough demos."""
 
     def __init__(
         self,
@@ -2088,21 +2091,37 @@ class DemoReplayController:
         config: DemoReplayConfig | None = None,
         on_finished: Callable[[list[ActTimingRecord]], None] | None = None,
         on_state_changed: Callable[[DemoProgressState], None] | None = None,
+        scenario_id: str | None = None,
+        on_cue_changed: Callable[[str], None] | None = None,
+        export_output_dir: str | Path | None = None,
     ) -> None:
         self.app = app
         self.canvas = app.canvas
         self.viewport_3d = app.viewport_3d
+        self._scenario_id: str | None = scenario_id
+        self._scenario_obj: Any = None
+        if scenario_id is not None:
+            from .scenarios import get_scenario
+
+            self._scenario_obj = get_scenario(scenario_id)
+            if plan_path is None:
+                plan_path = self._scenario_obj.plan_rel_path
+
         self.plan_path = resolve_demo_plan_path(
             str(plan_path) if plan_path is not None else None
         )
         self.config = config or DemoReplayConfig()
         self.snapshot = load_demo_snapshot(self.plan_path)
-        self.choreography = build_demo_choreography(self.snapshot, self.config)
+        if self._scenario_obj is not None and self._scenario_obj.builder is not None:
+            self.choreography = self._scenario_obj.builder(self.snapshot, self.config)
+        else:
+            self.choreography = build_demo_choreography(self.snapshot, self.config)
 
         self._speed: float = max(MIN_SPEED, min(8.0, float(speed)))
         self._exit_on_finish: bool = bool(exit_on_finish)
         self._on_finished = on_finished
         self._on_state_changed = on_state_changed
+        self._on_cue_changed = on_cue_changed
 
         self._running: bool = False
         self._paused: bool = False
@@ -2132,6 +2151,7 @@ class DemoReplayController:
         self._level_map: dict[str, str] = {}
 
         self._saved_config_vals: dict[str, object] = {}
+        self._saved_pro_config_vals: dict[str, object] = {}
         self._glb_cancellable: Any = None
         self._key_controller: Any = None
 
@@ -2144,6 +2164,18 @@ class DemoReplayController:
         self._room_vertex_idx: int = 0
         self._stair_clicked_start: bool = False
         self._config_stage_idx: int = 0
+
+        self._active_cue_label: str = ""
+        self._open_pro_dialogs: dict[str, Any] = {}
+        self._exported_files: dict[str, list[Path]] = {}
+        self._export_output_dir: Path | None = (
+            Path(export_output_dir) if export_output_dir is not None else None
+        )
+        self._temp_work_dir: Path | None = None
+        self._temp_price_book_path: Path | None = None
+        self._pro_action_idx: int = 0
+        self._camera_anim: dict[str, float] = {}
+        self._target_window_hint: tuple[float, float] | None = None
 
     @property
     def speed(self) -> float:
@@ -2195,6 +2227,7 @@ class DemoReplayController:
             elapsed_sec=elapsed_wall,
             total_sec=est_total_wall,
             fraction=max(0.0, min(1.0, self._demo_elapsed / total)),
+            cue_label=self._active_cue_label,
         )
 
     def get_timing_records(self) -> list[ActTimingRecord]:
@@ -2230,6 +2263,7 @@ class DemoReplayController:
         metadata = {
             "plan": self.plan_path.name,
             "plan_path": str(self.plan_path),
+            "scenario_id": self._scenario_id,
             "speed": round(self._speed, 3),
             "recorded": recorded,
             "realistic_object_placement": bool(self.config.realistic_object_placement),
@@ -2334,7 +2368,10 @@ class DemoReplayController:
         self._close_file_menu_if_open()
         self._cleanup_ui_hooks()
         self._running = False
-        self.choreography = build_demo_choreography(self.snapshot, self.config)
+        if self._scenario_obj is not None and self._scenario_obj.builder is not None:
+            self.choreography = self._scenario_obj.builder(self.snapshot, self.config)
+        else:
+            self.choreography = build_demo_choreography(self.snapshot, self.config)
         self.start()
 
     def jump_to_act(self, act_number: int) -> None:
@@ -2365,6 +2402,7 @@ class DemoReplayController:
             else:
                 self._cancel_glb_dialog()
                 self._close_file_menu_if_open()
+                self._close_all_pro_dialogs()
 
             target_idx = next(
                 (i for i, st in enumerate(self.choreography.steps) if st.act == act_number),
@@ -2385,15 +2423,23 @@ class DemoReplayController:
                 self._demo_elapsed = 0.0
                 self._wall_elapsed = 0.0
 
-            # Synchronously execute all prior Act 1 construction steps so 3D/export has full geometry.
+            # Synchronously execute prior construction or setup steps so later acts have state.
             while self._step_index < target_idx and self._step_index < len(self.choreography.steps):
                 step = self.choreography.steps[self._step_index]
-                if not self._step_initialized:
-                    self._step_initialized = True
-                    self._begin_step(step)
-                if step.act == 1 or step.kind in ("enter_3d", "toggle_roofs_3d"):
-                    self._update_step(step, 1.0, 0.0)
-                    self._end_step(step)
+                if self._scenario_id is not None:
+                    if step.kind in ("load_plan", "modify_canvas_element", "set_view_mode"):
+                        if not self._step_initialized:
+                            self._step_initialized = True
+                            self._begin_step(step)
+                        self._update_step(step, 1.0, 0.0)
+                        self._end_step(step)
+                else:
+                    if not self._step_initialized:
+                        self._step_initialized = True
+                        self._begin_step(step)
+                    if step.act == 1 or step.kind in ("enter_3d", "toggle_roofs_3d"):
+                        self._update_step(step, 1.0, 0.0)
+                        self._end_step(step)
                 self._demo_elapsed += step.duration
                 self._advance_to_next_step(
                     boundary_elapsed=self._demo_elapsed,
@@ -2406,7 +2452,7 @@ class DemoReplayController:
             self._active_phase_wall_start = 0.0
             self._active_phase_start = self._demo_elapsed
 
-            if act_number == 3:
+            if act_number == 3 and self._scenario_id is None:
                 btn_3d = getattr(self.app, "_view_mode_buttons", {}).get("3d")
                 if btn_3d is not None and not btn_3d.get_active():
                     btn_3d.set_active(True)
@@ -2528,6 +2574,9 @@ class DemoReplayController:
     def _prepare_workspace(self) -> None:
         """Reset canvas, configure levels/layers, fit zoom, and override prompt settings."""
         setattr(self.app, "_demo_mode_active", True)
+        self._active_cue_label = ""
+        self._exported_files.clear()
+        self._target_window_hint = None
 
         cfg = self.canvas.config
         for key, demo_val in (
@@ -2539,17 +2588,30 @@ class DemoReplayController:
                 self._saved_config_vals[key] = getattr(cfg, key)
             setattr(cfg, key, demo_val)
 
+        if self._scenario_id is not None:
+            for p_key in (
+                "DRYWALL_THICKNESS",
+                "FLOORING_WASTE_PCT",
+                "OPTIMIZE_LUMBER_LENGTHS",
+                "MAX_WALL_PLATE_INCHES",
+                "SHEATHING_MATERIAL_TYPE",
+            ):
+                if hasattr(cfg, p_key) and p_key not in self._saved_pro_config_vals:
+                    self._saved_pro_config_vals[p_key] = getattr(cfg, p_key)
+
         # Return to 2D view when starting / restarting
-        btn_2d = getattr(self.app, "_view_mode_buttons", {}).get("2d")
-        if btn_2d is not None and not btn_2d.get_active():
-            btn_2d.set_active(True)
-        elif hasattr(self.app, "set_view_mode"):
-            self.app.set_view_mode("2d")
+        self._apply_view_mode("2d")
 
         self.app.clear_canvas_and_reset()
         self.app.current_filepath = None
         self.app._project_display_name = self.snapshot.source_path.stem
         self.app._update_window_title()
+
+        if self._scenario_id is not None:
+            self.canvas._demo_overlay_draw = self._draw_canvas_overlay
+            self._cursor_visible = True
+            self.canvas.queue_draw()
+            return
 
         self._wall_map.clear()
         self._room_map.clear()
@@ -2644,10 +2706,20 @@ class DemoReplayController:
 
     def _cleanup_ui_hooks(self) -> None:
         setattr(self.app, "_demo_mode_active", False)
+        self._close_all_pro_dialogs()
+        self._set_cue_label("")
         cfg = self.canvas.config
         for key, orig_val in self._saved_config_vals.items():
             setattr(cfg, key, orig_val)
         self._saved_config_vals.clear()
+        for key, orig_val in self._saved_pro_config_vals.items():
+            setattr(cfg, key, orig_val)
+        self._saved_pro_config_vals.clear()
+
+        if self._temp_work_dir is not None:
+            shutil.rmtree(self._temp_work_dir, ignore_errors=True)
+            self._temp_work_dir = None
+            self._temp_price_book_path = None
 
         if hasattr(self.canvas, "_demo_overlay_draw"):
             self.canvas._demo_overlay_draw = None
@@ -2655,6 +2727,387 @@ class DemoReplayController:
         if hasattr(self.canvas, "queue_draw"):
             self.canvas.queue_draw()
         self._detach_key_controller()
+
+    def _set_cue_label(self, cue_label: str) -> None:
+        clean = str(cue_label or "").strip()
+        self._active_cue_label = clean
+        if self._on_cue_changed is not None:
+            try:
+                self._on_cue_changed(clean)
+            except Exception:
+                pass
+        if clean and hasattr(self.canvas, "update_hint"):
+            self.canvas.update_hint(clean)
+
+    def _apply_view_mode(self, mode: str) -> None:
+        norm = str(mode or "2d").strip().lower()
+        btn = getattr(self.app, "_view_mode_buttons", {}).get(norm)
+        if btn is not None and hasattr(btn, "set_active"):
+            if not btn.get_active():
+                btn.set_active(True)
+        elif hasattr(self.app, "set_view_mode"):
+            self.app.set_view_mode(norm)
+
+    def _ensure_temp_work_dir(self) -> Path:
+        if self._temp_work_dir is None:
+            self._temp_work_dir = Path(tempfile.mkdtemp(prefix="estisketch_demo_"))
+            self._temp_price_book_path = self._temp_work_dir / "demo_price_book.json"
+        return self._temp_work_dir
+
+    def _close_all_pro_dialogs(self) -> None:
+        if not self._open_pro_dialogs:
+            return
+        from .pro_helpers import close_dialog_cleanly
+
+        for win in list(self._open_pro_dialogs.values()):
+            close_dialog_cleanly(win)
+        self._open_pro_dialogs.clear()
+
+    def _load_plan_into_canvas(self) -> None:
+        """Load ``self.plan_path`` onto ``self.canvas`` and fit 2D camera."""
+        c = self.canvas
+        defaults: dict[str, Any] = {
+            "_blueprint_surfaces": {},
+            "blueprints": [],
+            "overrides_3d": {},
+            "views_3d": {},
+            "blender_sync_state": {},
+            "takeoff_state": {},
+            "print_settings": None,
+            "plugin_extensions": {},
+            "plugin_xml_extensions": {},
+            "groups": [],
+            "custom_assets": [],
+        }
+        for attr, default_val in defaults.items():
+            if not hasattr(c, attr):
+                setattr(c, attr, copy.deepcopy(default_val))
+        if not hasattr(c, "_ensure_valid_active_layer"):
+            def _ensure_layer() -> None:
+                layers = getattr(c, "layers", []) or []
+                if layers and not any(
+                    getattr(ly, "id", None) == getattr(c, "active_layer_id", None)
+                    for ly in layers
+                ):
+                    c.active_layer_id = layers[0].id
+            setattr(c, "_ensure_valid_active_layer", _ensure_layer)
+
+        project_io.open_project(c, str(self.plan_path))
+        if hasattr(c, "project_name"):
+            c.project_name = self.snapshot.source_path.stem
+        self.app.current_filepath = None
+        self.app._project_display_name = self.snapshot.source_path.stem
+        if hasattr(self.app, "_update_window_title"):
+            self.app._update_window_title()
+        if hasattr(self.app, "_refresh_sidebar_layers"):
+            self.app._refresh_sidebar_layers()
+        if hasattr(self.viewport_3d, "reset_for_new_project"):
+            self.viewport_3d.reset_for_new_project(getattr(c, "views_3d", {}))
+
+        live_snap = DemoProjectSnapshot(
+            source_path=self.plan_path,
+            levels=list(getattr(c, "levels", []) or []),
+            layers=list(getattr(c, "layers", []) or []),
+            wall_sets=list(getattr(c, "wall_sets", []) or []),
+            rooms=list(getattr(c, "rooms", []) or []),
+            floor_openings=list(getattr(c, "floor_openings", []) or []),
+            fixtures=list(getattr(c, "fixtures", []) or []),
+            doors=list(getattr(c, "doors", []) or []),
+            windows=list(getattr(c, "windows", []) or []),
+            stairs=list(getattr(c, "stairs", []) or []),
+            roofs=list(getattr(c, "roofs", []) or []),
+            dimensions=list(getattr(c, "dimensions", []) or []),
+            dimension_chains=list(getattr(c, "dimension_chains", []) or []),
+            leader_callouts=list(getattr(c, "leader_callouts", []) or []),
+            texts=list(getattr(c, "texts", []) or []),
+            polyline_sets=list(getattr(c, "polyline_sets", []) or []),
+            circles=list(getattr(c, "circles", []) or []),
+            arcs=list(getattr(c, "arcs", []) or []),
+            custom_assets=list(getattr(c, "custom_assets", []) or []),
+            north_angle=float(getattr(c, "north_angle", 0.0) or 0.0),
+            cut_lower_ceiling_under_stairs=bool(
+                getattr(c, "cut_lower_ceiling_under_stairs", False)
+            ),
+            views_3d=dict(getattr(c, "views_3d", {}) or {}),
+        )
+        bounds = compute_plan_bounds(live_snap)
+        cfg = c.config
+        alloc_w = float(c.get_width() or getattr(cfg, "WINDOW_WIDTH", 1200))
+        alloc_h = float(c.get_height() or getattr(cfg, "WINDOW_HEIGHT", 800))
+        ppi = float(getattr(cfg, "PIXELS_PER_INCH", 2.0))
+        zoom, ox, oy = compute_canvas_fit(bounds, alloc_w, alloc_h, ppi)
+        c.zoom = zoom
+        c.offset_x = ox
+        c.offset_y = oy
+        self._cursor_model = (0.5 * (bounds[0] + bounds[2]), 0.5 * (bounds[1] + bounds[3]))
+        self._cursor_visible = True
+        if hasattr(self.app, "properties_dock") and self.app.properties_dock:
+            self.app.properties_dock.refresh_tabs([])
+        if hasattr(c, "emit"):
+            c.emit("content-changed")
+        if hasattr(c, "queue_draw"):
+            c.queue_draw()
+
+    def _find_rear_living_window_entry(self) -> tuple[int, Any, Any, float] | None:
+        windows = list(getattr(self.canvas, "windows", []) or [])
+        if not windows:
+            return None
+        living_pts: list[tuple[float, float]] = []
+        for rm in getattr(self.canvas, "rooms", []) or []:
+            if "living" in (getattr(rm, "name", "") or "").lower() or (
+                getattr(rm, "room_type", "") == "living"
+            ):
+                living_pts = list(getattr(rm, "points", []) or [])
+                break
+
+        best_idx = 0
+        best_score = (-1e9, -1e9)
+        for idx, entry in enumerate(windows):
+            wall, _win, ratio = entry
+            if wall is None:
+                continue
+            pt = _opening_model_point(wall, ratio)
+            near_living = 0
+            if living_pts:
+                cx = sum(p[0] for p in living_pts) / len(living_pts)
+                cy = sum(p[1] for p in living_pts) / len(living_pts)
+                if math.hypot(pt[0] - cx, pt[1] - cy) < 220.0:
+                    near_living = 1
+            score = (near_living, pt[1])
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+        wall, win, ratio = windows[best_idx]
+        return (best_idx, wall, win, float(ratio))
+
+    def _compute_camera_zoom_target(self, target_key: str) -> tuple[float, float, float]:
+        cfg = self.canvas.config
+        alloc_w = float(self.canvas.get_width() or getattr(cfg, "WINDOW_WIDTH", 1200))
+        alloc_h = float(self.canvas.get_height() or getattr(cfg, "WINDOW_HEIGHT", 800))
+        ppi = float(getattr(cfg, "PIXELS_PER_INCH", 2.0))
+        focus_pt: tuple[float, float] | None = None
+        target_zoom = 1.65
+
+        if target_key == "rear_living_window":
+            if self._target_window_hint is not None:
+                focus_pt = self._target_window_hint
+            else:
+                found = self._find_rear_living_window_entry()
+                if found is not None and found[1] is not None:
+                    focus_pt = _opening_model_point(found[1], found[3])
+                    self._target_window_hint = focus_pt
+        elif target_key == "bathroom_center":
+            rooms = list(getattr(self.canvas, "rooms", []) or [])
+            bath = next(
+                (rm for rm in rooms if getattr(rm, "room_type", "") == "bathroom"),
+                rooms[0] if rooms else None,
+            )
+            if bath is not None and getattr(bath, "points", None):
+                pts = bath.points
+                focus_pt = (
+                    sum(float(p[0]) for p in pts) / len(pts),
+                    sum(float(p[1]) for p in pts) / len(pts),
+                )
+        elif target_key == "labeled_opening":
+            windows = list(getattr(self.canvas, "windows", []) or [])
+            if windows and windows[0][0] is not None:
+                focus_pt = _opening_model_point(windows[0][0], float(windows[0][2]))
+                target_zoom = 1.75
+            else:
+                doors = list(getattr(self.canvas, "doors", []) or [])
+                if doors and doors[0][0] is not None:
+                    focus_pt = _opening_model_point(doors[0][0], float(doors[0][2]))
+                    target_zoom = 1.75
+
+        if focus_pt is None or target_key == "fit_all":
+            bounds = compute_plan_bounds(self.snapshot)
+            return compute_canvas_fit(bounds, alloc_w, alloc_h, ppi)
+
+        t_scale = target_zoom * ppi
+        ox = 0.5 * alloc_w - focus_pt[0] * t_scale
+        oy = 0.5 * alloc_h - focus_pt[1] * t_scale
+        return (target_zoom, ox, oy)
+
+    def _apply_canvas_mutation(self, op: str, payload: dict[str, Any]) -> None:
+        if op == "widen_window":
+            found = self._find_rear_living_window_entry()
+            if found is None:
+                return
+            _idx, wall, win, ratio = found
+            delta = float(payload.get("delta_width", 24.0))
+            win.width = min(144.0, float(win.width) + delta)
+            if wall is not None:
+                pt = _opening_model_point(wall, ratio)
+                self._target_window_hint = pt
+                self._emit_motion_at(pt)
+            self._select_items_for_properties(
+                [{"type": "window", "object": (wall, win, ratio)}],
+                f'Window widened to {win.width:g}" — takeoff updating...',
+            )
+            self._refresh_properties_and_canvas(
+                f'Window widened to {win.width:g}" — headers & sheathing recalculated'
+            )
+            if hasattr(self.canvas, "save_state"):
+                self.canvas.save_state()
+            return
+
+        if op == "swap_bathroom_finish_and_fixture":
+            rooms = list(getattr(self.canvas, "rooms", []) or [])
+            bath = next(
+                (rm for rm in rooms if getattr(rm, "room_type", "") == "bathroom"),
+                rooms[0] if rooms else None,
+            )
+            if bath is not None:
+                bath.floor_type = "tile"
+                cur_pat = getattr(bath, "floor_pattern", "tile_12") or "tile_12"
+                bath.floor_pattern = "tile_24" if cur_pat == "tile_hex" else "tile_hex"
+                if getattr(bath, "points", None):
+                    pts = bath.points
+                    self._emit_motion_at((
+                        sum(float(p[0]) for p in pts) / len(pts),
+                        sum(float(p[1]) for p in pts) / len(pts),
+                    ))
+            fixtures = list(getattr(self.canvas, "fixtures", []) or [])
+            vanity = next(
+                (
+                    fx
+                    for fx in fixtures
+                    if "vanity" in (getattr(fx, "symbol_type", "") or "").lower()
+                ),
+                fixtures[0] if fixtures else None,
+            )
+            if vanity is not None:
+                if vanity.symbol_type == "vanity_single":
+                    vanity.symbol_type = "vanity_double"
+                vanity.width = max(float(getattr(vanity, "width", 48.0)), 60.0)
+                vanity.countertop_material = "marble"
+            sel_items: list[dict[str, Any]] = []
+            if bath is not None:
+                sel_items.append({"type": "room", "object": bath})
+            elif vanity is not None:
+                sel_items.append({"type": "fixture", "object": vanity})
+            if sel_items:
+                self._select_items_for_properties(
+                    sel_items,
+                    "Swapped bathroom tile pattern & upgraded vanity spec",
+                )
+            self._refresh_properties_and_canvas(
+                "Updated bathroom finish & vanity fixture for bid refresh"
+            )
+            if hasattr(self.canvas, "save_state"):
+                self.canvas.save_state()
+            return
+
+        if op == "duplicate_window_and_flip_door":
+            windows = getattr(self.canvas, "windows", None)
+            new_entry = None
+            if isinstance(windows, list) and windows:
+                src_wall, src_win, src_ratio = max(
+                    windows,
+                    key=lambda item: _wall_length(item[0]) if item[0] is not None else 0.0,
+                )
+                new_win = copy.deepcopy(src_win)
+                existing = getattr(self.canvas, "existing_ids", [])
+                if hasattr(self.canvas, "generate_identifier"):
+                    new_id = self.canvas.generate_identifier("window", existing)
+                else:
+                    new_id = f"window_dup_{len(windows) + 1}"
+                if isinstance(existing, list):
+                    existing.append(new_id)
+                new_win.identifier = new_id
+                new_ratio = 0.25 if float(src_ratio) > 0.5 else 0.75
+                new_entry = (src_wall, new_win, new_ratio)
+                windows.append(new_entry)
+
+            doors = getattr(self.canvas, "doors", None)
+            if isinstance(doors, list) and doors:
+                _dw, d_obj, _dr = next(
+                    (
+                        item
+                        for item in doors
+                        if getattr(item[1], "door_type", "") == "single"
+                    ),
+                    doors[0],
+                )
+                d_obj.swing = "right" if getattr(d_obj, "swing", "left") == "left" else "left"
+                d_obj.orientation = (
+                    "outswing"
+                    if getattr(d_obj, "orientation", "inswing") == "inswing"
+                    else "inswing"
+                )
+
+            if new_entry is not None and new_entry[0] is not None:
+                self._emit_motion_at(_opening_model_point(new_entry[0], new_entry[2]))
+                self._select_items_for_properties(
+                    [{"type": "window", "object": new_entry}],
+                    "Duplicated window & flipped door swing",
+                )
+            self._refresh_properties_and_canvas(
+                "Duplicated window & flipped door swing — schedule count incremented"
+            )
+            if hasattr(self.canvas, "save_state"):
+                self.canvas.save_state()
+
+    def _run_pro_dialog_action(self, dialog_key: str, action: dict[str, Any]) -> None:
+        from . import pro_helpers
+
+        win = self._open_pro_dialogs.get(dialog_key)
+        if win is None:
+            return
+        act_name = str(action.get("action", "")).strip().lower()
+        if act_name == "switch_tab":
+            pro_helpers.switch_tab(win, action.get("tab", 0))
+        elif act_name == "set_expander":
+            pro_helpers.set_expander_expanded(
+                win, str(action.get("label", "")), bool(action.get("expanded", True))
+            )
+        elif act_name == "set_spin_button":
+            pro_helpers.set_spin_button(
+                win, str(action.get("label", "")), float(action.get("value", 0.0))
+            )
+        elif act_name == "set_entry":
+            pro_helpers.set_entry_text(
+                win,
+                str(action.get("label", "")),
+                str(action.get("text", "")),
+                activate=bool(action.get("activate", True)),
+            )
+        elif act_name == "set_dropdown":
+            pro_helpers.set_dropdown_selection(
+                win,
+                str(action.get("label", "")),
+                action.get("selection", 0),
+            )
+        elif act_name == "set_check_button":
+            pro_helpers.set_check_button(
+                win,
+                str(action.get("label", "")),
+                bool(action.get("active", True)),
+            )
+        elif act_name == "select_listbox_row":
+            pro_helpers.select_listbox_row(win, str(action.get("text", "")))
+        elif act_name == "click_button":
+            pro_helpers.click_button(win, str(action.get("label", "")))
+        elif act_name == "scroll":
+            pro_helpers.scroll_widget_to_fraction(win, float(action.get("fraction", 0.5)))
+        elif act_name == "set_cost_overrides":
+            ctrl = getattr(win, "_controller", None)
+            overrides = action.get("overrides") or {}
+            if ctrl is not None and isinstance(overrides, dict):
+                for item_id, vals in overrides.items():
+                    if isinstance(vals, dict):
+                        ctrl.set_item_override(item_id, **vals)
+                pro_helpers.click_button(win, "Recalculate")
+        elif act_name == "toggle_dxf_layers":
+            layers = action.get("layers") or []
+            visible = bool(action.get("visible", True))
+            ctrl = getattr(win, "_controller", None)
+            for layer_name in layers:
+                if not pro_helpers.set_check_button(win, str(layer_name), visible):
+                    if ctrl is not None and hasattr(ctrl, "set_layer_visible"):
+                        ctrl.set_layer_visible(str(layer_name), visible)
+        if hasattr(win, "queue_draw"):
+            win.queue_draw()
 
     def _model_to_device(self, pt: tuple[float, float]) -> tuple[float, float]:
         ppi = float(getattr(self.canvas.config, "PIXELS_PER_INCH", 2.0))
@@ -3009,8 +3462,87 @@ class DemoReplayController:
         self._room_vertex_idx = 0
         self._stair_clicked_start = False
         self._config_stage_idx = 0
+        self._pro_action_idx = 0
+        self._camera_anim = {}
 
-        if kind == "select_tool":
+        if kind == "voiceover_beat":
+            self._set_cue_label(str(payload.get("cue_label", step.phase)))
+        elif kind == "load_plan":
+            self._load_plan_into_canvas()
+        elif kind == "set_view_mode":
+            self._apply_view_mode(str(payload.get("mode", "2d")))
+        elif kind == "camera_zoom_to":
+            tz, tox, toy = self._compute_camera_zoom_target(str(payload.get("target", "fit_all")))
+            self._camera_anim = {
+                "start_zoom": float(getattr(self.canvas, "zoom", 1.0)),
+                "start_ox": float(getattr(self.canvas, "offset_x", 0.0)),
+                "start_oy": float(getattr(self.canvas, "offset_y", 0.0)),
+                "target_zoom": tz,
+                "target_ox": tox,
+                "target_oy": toy,
+            }
+        elif kind == "pro_open_dialog":
+            from . import pro_helpers
+
+            dkey = str(payload.get("dialog", ""))
+            existing = self._open_pro_dialogs.pop(dkey, None)
+            if existing is not None:
+                pro_helpers.close_dialog_cleanly(existing)
+            dxf_path = None
+            if payload.get("use_exported_dxf") and self._exported_files.get("dxf"):
+                dxf_path = str(self._exported_files["dxf"][-1])
+            self._ensure_temp_work_dir()
+            win = pro_helpers.open_pro_dialog(
+                dkey,
+                parent=getattr(self.app, "window", None),
+                canvas=self.canvas,
+                config=getattr(self.canvas, "config", None),
+                dxf_path=dxf_path,
+                temp_price_book_path=self._temp_price_book_path,
+            )
+            if win is not None:
+                self._open_pro_dialogs[dkey] = win
+            elif hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"EstiSketch Pro unavailable for dialog '{dkey}'")
+        elif kind == "pro_close_dialog":
+            from . import pro_helpers
+
+            dkey = str(payload.get("dialog", ""))
+            win = self._open_pro_dialogs.pop(dkey, None)
+            if win is not None:
+                resp = str(payload.get("response", "")).lower()
+                if resp == "ok":
+                    try:
+                        from gi.repository import Gtk
+
+                        pro_helpers.set_dialog_response(win, int(Gtk.ResponseType.OK))
+                    except Exception:
+                        pro_helpers.close_dialog_cleanly(win)
+                else:
+                    pro_helpers.close_dialog_cleanly(win)
+        elif kind == "pro_export_file":
+            from . import pro_helpers
+
+            fmt = str(payload.get("format", "dxf")).lower()
+            out_dir = self._export_output_dir or self._ensure_temp_work_dir()
+            try:
+                self._ensure_temp_work_dir()
+                written = pro_helpers.run_pro_export(
+                    fmt,
+                    canvas=self.canvas,
+                    config=getattr(self.canvas, "config", None),
+                    output_dir=out_dir,
+                    stem=self.snapshot.source_path.stem or "estisketch_pro",
+                    temp_price_book_path=self._temp_price_book_path,
+                )
+                self._exported_files[fmt] = written
+                if written and hasattr(self.canvas, "update_hint"):
+                    names = ", ".join(p.name for p in written)
+                    self.canvas.update_hint(f"Exported {fmt.upper()}: {names}")
+            except ImportError:
+                if hasattr(self.canvas, "update_hint"):
+                    self.canvas.update_hint(f"EstiSketch Pro unavailable for {fmt.upper()} export")
+        elif kind == "select_tool":
             self._clear_selection_and_select_tool(str(payload["tool"]))
         elif kind == "switch_level":
             lid = str(payload["level_id"])
@@ -3087,11 +3619,8 @@ class DemoReplayController:
         elif kind == "enter_3d":
             self._cursor_visible = False
             self.canvas.queue_draw()
-            btn_3d = getattr(self.app, "_view_mode_buttons", {}).get("3d")
-            if btn_3d is not None:
-                btn_3d.set_active(True)
-            else:
-                self.app.set_view_mode("3d")
+            if not payload.get("keep_view_mode", False):
+                self._apply_view_mode("3d")
             self.viewport_3d.mark_dirty()
             self._orbit_applied["configured"] = 0.0
         elif kind == "toggle_roofs_3d":
@@ -3131,6 +3660,31 @@ class DemoReplayController:
         payload = step.payload
         eu = ease_in_out(u)
 
+        if kind == "camera_zoom_to" and self._camera_anim:
+            sz = self._camera_anim["start_zoom"]
+            sox = self._camera_anim["start_ox"]
+            soy = self._camera_anim["start_oy"]
+            tz = self._camera_anim["target_zoom"]
+            tox = self._camera_anim["target_ox"]
+            toy = self._camera_anim["target_oy"]
+            self.canvas.zoom = sz + (tz - sz) * eu
+            self.canvas.offset_x = sox + (tox - sox) * eu
+            self.canvas.offset_y = soy + (toy - soy) * eu
+            if hasattr(self.canvas, "queue_draw"):
+                self.canvas.queue_draw()
+            return True
+
+        if kind == "pro_interact_dialog":
+            actions = payload.get("actions", [])
+            if actions and u >= 0.05:
+                prog = min(1.0, (u - 0.05) / 0.85)
+                target_count = min(len(actions), int(prog * len(actions)) + 1)
+                dkey = str(payload.get("dialog", ""))
+                while self._pro_action_idx < target_count:
+                    self._run_pro_dialog_action(dkey, actions[self._pro_action_idx])
+                    self._pro_action_idx += 1
+            return True
+
         if kind in (
             "configure_walls",
             "configure_opening",
@@ -3158,6 +3712,31 @@ class DemoReplayController:
             sx, sy = seg.start
             ex, ey = seg.end
             self._emit_motion_at((sx + (ex - sx) * eu, sy + (ey - sy) * eu))
+            return True
+
+        if kind == "camera_zoom_to" and self._camera_anim:
+            sz = self._camera_anim["start_zoom"]
+            sox = self._camera_anim["start_ox"]
+            soy = self._camera_anim["start_oy"]
+            tz = self._camera_anim["target_zoom"]
+            tox = self._camera_anim["target_ox"]
+            toy = self._camera_anim["target_oy"]
+            self.canvas.zoom = sz + (tz - sz) * eu
+            self.canvas.offset_x = sox + (tox - sox) * eu
+            self.canvas.offset_y = soy + (toy - soy) * eu
+            if hasattr(self.canvas, "queue_draw"):
+                self.canvas.queue_draw()
+            return True
+
+        if kind == "pro_interact_dialog":
+            actions = payload.get("actions", [])
+            if actions and u >= 0.05:
+                prog = min(1.0, (u - 0.05) / 0.85)
+                target_count = min(len(actions), int(prog * len(actions)) + 1)
+                dkey = str(payload.get("dialog", ""))
+                while self._pro_action_idx < target_count:
+                    self._run_pro_dialog_action(dkey, actions[self._pro_action_idx])
+                    self._pro_action_idx += 1
             return True
 
         if kind in ("place_opening", "place_fixture", "mark_roof_edge"):
@@ -3231,6 +3810,31 @@ class DemoReplayController:
                 self.viewport_3d.demo_set_auto_hide_roofs(False)
                 self.viewport_3d.demo_set_time_of_day(float(payload.get("time_of_day", 13.5)))
                 self._orbit_applied["configured"] = 1.0
+            return True
+
+        if kind == "camera_zoom_to" and self._camera_anim:
+            sz = self._camera_anim["start_zoom"]
+            sox = self._camera_anim["start_ox"]
+            soy = self._camera_anim["start_oy"]
+            tz = self._camera_anim["target_zoom"]
+            tox = self._camera_anim["target_ox"]
+            toy = self._camera_anim["target_oy"]
+            self.canvas.zoom = sz + (tz - sz) * eu
+            self.canvas.offset_x = sox + (tox - sox) * eu
+            self.canvas.offset_y = soy + (toy - soy) * eu
+            if hasattr(self.canvas, "queue_draw"):
+                self.canvas.queue_draw()
+            return True
+
+        if kind == "pro_interact_dialog":
+            actions = payload.get("actions", [])
+            if actions and u >= 0.05:
+                prog = min(1.0, (u - 0.05) / 0.85)
+                target_count = min(len(actions), int(prog * len(actions)) + 1)
+                dkey = str(payload.get("dialog", ""))
+                while self._pro_action_idx < target_count:
+                    self._run_pro_dialog_action(dkey, actions[self._pro_action_idx])
+                    self._pro_action_idx += 1
             return True
 
         if kind in ("orbit_3d", "dollhouse_slice_3d", "hero_hold"):
@@ -3523,6 +4127,23 @@ class DemoReplayController:
                 self._room_map,
                 self._layer_map,
             )
+
+        elif kind == "camera_zoom_to" and self._camera_anim:
+            self.canvas.zoom = self._camera_anim["target_zoom"]
+            self.canvas.offset_x = self._camera_anim["target_ox"]
+            self.canvas.offset_y = self._camera_anim["target_oy"]
+            if hasattr(self.canvas, "queue_draw"):
+                self.canvas.queue_draw()
+
+        elif kind == "modify_canvas_element":
+            self._apply_canvas_mutation(str(payload.get("op", "")), payload)
+
+        elif kind == "pro_interact_dialog":
+            actions = payload.get("actions", [])
+            dkey = str(payload.get("dialog", ""))
+            while self._pro_action_idx < len(actions):
+                self._run_pro_dialog_action(dkey, actions[self._pro_action_idx])
+                self._pro_action_idx += 1
 
         elif kind == "finalize_2d":
             if hasattr(self.canvas, "set_ghost_level"):

@@ -788,3 +788,381 @@ def test_replay_controller_on_tick_exception_aborts_cleanly(
     assert ctrl._running is False
     assert app._demo_mode_active is False
     assert canvas.config.WALL_NEAR_FOOT_BEHAVIOR == "prompt"
+
+
+def _make_full_headless_app() -> tuple[_HeadlessAppStub, _HeadlessCanvasStub]:
+    from EstiSketch.components import (
+        Arc,
+        Circle,
+        Dimension,
+        DimensionChain,
+        FloorOpening,
+        LeaderCallout,
+        Text,
+    )
+
+    canvas = _HeadlessCanvasStub()
+    canvas.FloorOpening = FloorOpening
+    canvas.Text = Text
+    canvas.Dimension = Dimension
+    canvas.DimensionChain = DimensionChain
+    canvas.LeaderCallout = LeaderCallout
+    canvas.Circle = Circle
+    canvas.Arc = Arc
+    app = _HeadlessAppStub(canvas)
+    return app, canvas
+
+
+def test_pro_walkthrough_scenarios_registered_and_valid() -> None:
+    """All 4 Pro trade walkthroughs and modular sub-clips register and validate cleanly."""
+    from estisketch_demo_studio import scenarios
+
+    episodes = scenarios.list_pro_walkthrough_scenarios(include_subclips=False)
+    ep_ids = [sc.scenario_id for sc in episodes]
+    assert ep_ids == [
+        "pro_ep01_framing_takeoff",
+        "pro_ep02_pricing_estimate",
+        "pro_ep03_plan_tags_schedules",
+        "pro_ep04_bid_exports",
+    ]
+
+    all_with_clips = scenarios.list_pro_walkthrough_scenarios(include_subclips=True)
+    assert len(all_with_clips) > len(episodes)
+    assert scenarios.list_scenarios(category="pro_walkthrough", pro_available=False) == []
+
+    for sc in all_with_clips:
+        resolved = replay.resolve_demo_plan_path(sc.plan_rel_path)
+        assert resolved.is_file()
+        snap = replay.load_demo_snapshot(resolved)
+        assert sc.builder is not None
+        choreo = sc.builder(snap, replay.DemoReplayConfig())
+        errors = scenarios.validate_scenario_steps(choreo)
+        assert errors == [], f"{sc.scenario_id} validation failed: {errors}"
+        assert choreo.total_duration > 0.0
+        assert any(s.kind == "voiceover_beat" for s in choreo.steps)
+
+    # Confirm invalid choreography is caught by validator
+    bad_choreo = replay.DemoChoreography(
+        snapshot=replay.load_demo_snapshot(FARMHOUSE_ESK),
+        steps=[
+            replay.DemoStep(act=0, phase="bad", kind="unknown_step", duration=-1.0, payload={}),
+            replay.DemoStep(act=1, phase="beat", kind="voiceover_beat", duration=1.0, payload={}),
+        ],
+        act1_duration=1.0,
+        act2_duration=0.0,
+        act3_duration=0.0,
+    )
+    bad_errors = scenarios.validate_scenario_steps(bad_choreo)
+    assert len(bad_errors) >= 4
+
+
+def test_pro_gtk_widget_helpers_and_voiceover_beat() -> None:
+    """Non-blocking GTK4 widget helpers drive tabs, expanders, inputs, and cues."""
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+    from estisketch_demo_studio import pro_helpers
+
+    beat = pro_helpers.wait_for_voiceover_beat(2.5, "VO: Check framing lumber", act=2)
+    assert beat.kind == "voiceover_beat"
+    assert beat.act == 2
+    assert beat.duration == pytest.approx(2.5)
+    assert beat.payload["cue_label"] == "VO: Check framing lumber"
+
+    win = Gtk.Window(title="Pro Helper Test Dialog")
+    try:
+        nb = Gtk.Notebook()
+        win.set_child(nb)
+
+        # Page 0: Box with Stack, Expander, SpinButton, Entry, DropDown, ComboBoxText, Check/Switch
+        box0 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+        stack = Gtk.Stack()
+        lbl_s1 = Gtk.Label(label="Stack One")
+        lbl_s2 = Gtk.Label(label="Stack Two")
+        stack.add_titled(lbl_s1, "page1", "First Stack")
+        stack.add_titled(lbl_s2, "page2", "Second Stack")
+        box0.append(stack)
+
+        exp = Gtk.Expander(label="Foundation Trade")
+        exp.set_expanded(False)
+        exp.set_child(Gtk.Label(label="Concrete"))
+        box0.append(exp)
+
+        row_spin = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row_spin.append(Gtk.Label(label="Overhead (%):"))
+        spin = Gtk.SpinButton.new_with_range(0.0, 100.0, 1.0)
+        spin.set_value(10.0)
+        row_spin.append(spin)
+        box0.append(row_spin)
+
+        row_ent = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row_ent.append(Gtk.Label(label="Company Name:"))
+        entry = Gtk.Entry()
+        activated: list[str] = []
+        entry.connect("activate", lambda e: activated.append(e.get_text()))
+        row_ent.append(entry)
+        box0.append(row_ent)
+
+        row_dd = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row_dd.append(Gtk.Label(label="Trade:"))
+        dd = Gtk.DropDown(model=Gtk.StringList.new(["All Trades", "Framing", "Interior"]))
+        row_dd.append(dd)
+        box0.append(row_dd)
+
+        grid = Gtk.Grid()
+        grid.attach(Gtk.Label(label="Drywall Thickness:"), 0, 0, 1, 1)
+        combo = Gtk.ComboBoxText()
+        combo.append('1/2"', '1/2"')
+        combo.append('5/8" Type X', '5/8" Type X')
+        combo.set_active(0)
+        grid.attach(combo, 1, 0, 1, 1)
+        box0.append(grid)
+
+        chk = Gtk.CheckButton(label="Optimize stock lengths")
+        chk.set_active(False)
+        box0.append(chk)
+
+        row_sw = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row_sw.append(Gtk.Label(label="Auto Beams:"))
+        sw = Gtk.Switch()
+        sw.set_active(False)
+        row_sw.append(sw)
+        box0.append(row_sw)
+
+        lb = Gtk.ListBox()
+        r1 = Gtk.ListBoxRow()
+        r1.set_child(Gtk.Label(label="2x4 Wall"))
+        r2 = Gtk.ListBoxRow()
+        r2.set_child(Gtk.Label(label="2x6 Exterior R-21"))
+        lb.append(r1)
+        lb.append(r2)
+        box0.append(lb)
+
+        clicked: list[str] = []
+        btn = Gtk.Button(label="Apply Exterior")
+        btn.connect("clicked", lambda _b: clicked.append("applied"))
+        box0.append(btn)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_min_content_height(60)
+        vadj = scroller.get_vadjustment()
+        vadj.configure(0.0, 0.0, 500.0, 10.0, 50.0, 100.0)
+        scroller.set_child(box0)
+
+        nb.append_page(scroller, Gtk.Label(label="Main Tab"))
+        nb.append_page(Gtk.Label(label="Details"), Gtk.Label(label="Bid Summary"))
+
+        assert pro_helpers.switch_tab(win, "Bid Summary") is True
+        assert nb.get_current_page() == 1
+        assert pro_helpers.switch_tab(win, 0) is True
+        assert nb.get_current_page() == 0
+
+        assert pro_helpers.switch_stack_page(win, "Second Stack") is True
+        assert stack.get_visible_child() is lbl_s2
+
+        assert pro_helpers.set_expander_expanded(win, "Foundation", True) is True
+        assert exp.get_expanded() is True
+
+        assert pro_helpers.set_spin_button(win, "Overhead", 18.0) is True
+        assert spin.get_value() == pytest.approx(18.0)
+
+        assert pro_helpers.set_entry_text(win, "Company", "Summit Builders") is True
+        assert entry.get_text() == "Summit Builders"
+        assert activated == ["Summit Builders"]
+
+        assert pro_helpers.set_dropdown_selection(win, "Trade:", "Framing") is True
+        assert dd.get_selected() == 1
+
+        assert pro_helpers.set_dropdown_selection(win, "Drywall Thickness:", '5/8" Type X') is True
+        assert combo.get_active_id() == '5/8" Type X'
+
+        assert pro_helpers.set_check_button(win, "Optimize stock", True) is True
+        assert chk.get_active() is True
+        assert pro_helpers.set_check_button(win, "Auto Beams", True) is True
+        assert sw.get_active() is True
+
+        assert pro_helpers.select_listbox_row(win, "2x6 Exterior") is True
+        assert lb.get_selected_row() is r2
+
+        assert pro_helpers.click_button(win, "Apply Exterior") is True
+        assert clicked == ["applied"]
+
+        assert pro_helpers.scroll_widget_to_fraction(win, 0.5) is True
+        assert vadj.get_value() == pytest.approx(200.0)
+    finally:
+        assert pro_helpers.close_dialog_cleanly(win) is True
+
+
+def test_headless_walkthrough_mutations_and_cues() -> None:
+    """Walkthrough step handlers update canvas geometry and voiceover cues."""
+    cues_seen: list[str] = []
+
+    # Episode 1: load_plan + widen_window + voiceover_beat
+    app1, canvas1 = _make_full_headless_app()
+    ctrl1 = replay.DemoReplayController(
+        app1,
+        scenario_id="pro_ep01_framing_takeoff",
+        on_cue_changed=cues_seen.append,
+    )
+    ctrl1._prepare_workspace()
+    ctrl1._load_plan_into_canvas()
+    found = ctrl1._find_rear_living_window_entry()
+    assert found is not None
+    orig_w = float(found[2].width)
+    ctrl1._apply_canvas_mutation("widen_window", {"delta_width": 24.0})
+    assert float(found[2].width) == pytest.approx(orig_w + 24.0)
+
+    beat_step = next(s for s in ctrl1.choreography.steps if s.kind == "voiceover_beat")
+    ctrl1._begin_step(beat_step)
+    assert ctrl1.get_progress_state().cue_label == beat_step.payload["cue_label"]
+    assert cues_seen[-1] == beat_step.payload["cue_label"]
+    ctrl1._cleanup_ui_hooks()
+
+    # Episode 2: bathroom finish & fixture swap
+    app2, canvas2 = _make_full_headless_app()
+    ctrl2 = replay.DemoReplayController(app2, scenario_id="pro_ep02_pricing_estimate")
+    ctrl2._prepare_workspace()
+    ctrl2._load_plan_into_canvas()
+    orig_pat = canvas2.rooms[0].floor_pattern
+    ctrl2._apply_canvas_mutation("swap_bathroom_finish_and_fixture", {})
+    assert canvas2.rooms[0].floor_pattern != orig_pat
+    ctrl2._cleanup_ui_hooks()
+
+    # Episode 3: duplicate window & flip door swing
+    app3, canvas3 = _make_full_headless_app()
+    ctrl3 = replay.DemoReplayController(app3, scenario_id="pro_ep03_plan_tags_schedules")
+    ctrl3._prepare_workspace()
+    ctrl3._load_plan_into_canvas()
+    orig_win_count = len(canvas3.windows)
+    orig_swings = [d.swing for _, d, _ in canvas3.doors]
+    ctrl3._apply_canvas_mutation("duplicate_window_and_flip_door", {})
+    assert len(canvas3.windows) == orig_win_count + 1
+    assert [d.swing for _, d, _ in canvas3.doors] != orig_swings
+    ctrl3._cleanup_ui_hooks()
+
+
+def test_ep04_pro_dxf_and_excel_exports(tmp_path: Path) -> None:
+    """Episode 4 DXF & multi-tab Excel exports run cleanly when estisketch_pro is installed."""
+    pytest.importorskip("estisketch_pro")
+    app4, _canvas4 = _make_full_headless_app()
+    ctrl4 = replay.DemoReplayController(
+        app4,
+        scenario_id="pro_ep04_bid_exports",
+        export_output_dir=tmp_path,
+    )
+    ctrl4._prepare_workspace()
+    ctrl4._load_plan_into_canvas()
+    for step in ctrl4.choreography.steps:
+        if step.kind == "pro_export_file":
+            ctrl4._begin_step(step)
+            ctrl4._end_step(step)
+    dxf_files = ctrl4._exported_files.get("dxf", [])
+    xlsx_files = ctrl4._exported_files.get("xlsx", [])
+    assert dxf_files and dxf_files[0].is_file()
+    assert len(xlsx_files) == 2 and all(p.is_file() for p in xlsx_files)
+    ctrl4._cleanup_ui_hooks()
+
+
+def test_graceful_fallback_when_estisketch_pro_absent_or_unlicensed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Studio UI and replay controller degrade gracefully when Pro is missing or unlicensed."""
+    import importlib
+    from estisketch_demo_studio import pro_helpers, studio_window
+
+    real_import_module = importlib.import_module
+
+    def _missing_pro_import(name: str, package: str | None = None):
+        if name == "estisketch_pro" or name.startswith("estisketch_pro."):
+            raise ImportError("No module named 'estisketch_pro'")
+        return real_import_module(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _missing_pro_import)
+    avail = pro_helpers.detect_pro_availability()
+    assert avail.installed is False
+    assert avail.licensed is False
+    assert avail.available is False
+
+    # Studio window hides & disables Pro Walkthroughs when Pro is not installed
+    monkeypatch.setattr(
+        studio_window,
+        "discover_demo_plans",
+        lambda: [("[QA] Farmhouse", FARMHOUSE_ESK)],
+    )
+    app, _canvas = _make_full_headless_app()
+    win_missing = studio_window.DemoStudioWindow(app)
+    try:
+        assert win_missing._pro_walkthroughs_frame.get_visible() is False
+        assert win_missing._pro_play_btn.get_sensitive() is False
+        assert win_missing._pro_scenario_dropdown.get_sensitive() is False
+    finally:
+        win_missing.destroy()
+
+    # Controller skips Pro dialogs & exports without crashing when Pro is absent
+    ctrl = replay.DemoReplayController(app, scenario_id="pro_ep01_framing_takeoff")
+    ctrl._prepare_workspace()
+    ctrl._begin_step(
+        replay.DemoStep(
+            act=2,
+            phase="Missing Pro",
+            kind="pro_open_dialog",
+            duration=0.5,
+            payload={"dialog": "takeoff"},
+        )
+    )
+    assert ctrl._open_pro_dialogs == {}
+    ctrl._begin_step(
+        replay.DemoStep(
+            act=3,
+            phase="Missing Pro Export",
+            kind="pro_export_file",
+            duration=0.5,
+            payload={"format": "dxf"},
+        )
+    )
+    assert ctrl._exported_files == {}
+    ctrl._cleanup_ui_hooks()
+
+    # Installed but unlicensed -> frame visible with disabled controls and license notice
+    monkeypatch.setattr(
+        studio_window,
+        "detect_pro_availability",
+        lambda **_kw: pro_helpers.ProAvailability(
+            installed=True,
+            licensed=False,
+            available=False,
+            reason="Activate an EstiSketch Pro license to run Pro Walkthroughs.",
+        ),
+    )
+    win_unlicensed = studio_window.DemoStudioWindow(app)
+    try:
+        assert win_unlicensed._pro_walkthroughs_frame.get_visible() is True
+        assert win_unlicensed._pro_play_btn.get_sensitive() is False
+        assert "license" in win_unlicensed._pro_status_label.get_text().lower()
+    finally:
+        win_unlicensed.destroy()
+
+    # Installed and licensed -> frame visible, controls enabled, cue helper works
+    monkeypatch.setattr(
+        studio_window,
+        "detect_pro_availability",
+        lambda **_kw: pro_helpers.ProAvailability(
+            installed=True,
+            licensed=True,
+            available=True,
+            reason="EstiSketch Pro ready",
+        ),
+    )
+    win_licensed = studio_window.DemoStudioWindow(app)
+    try:
+        assert win_licensed._pro_walkthroughs_frame.get_visible() is True
+        assert win_licensed._pro_play_btn.get_sensitive() is True
+        assert len(win_licensed._pro_scenarios) == 4
+        win_licensed._pro_subclips_check.set_active(True)
+        assert len(win_licensed._pro_scenarios) > 4
+        win_licensed.set_voiceover_cue("VO: Step 1")
+        assert win_licensed._cue_label.get_text() == "Cue: VO: Step 1"
+    finally:
+        win_licensed.destroy()

@@ -14,6 +14,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch.Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 
+from .pro_helpers import ProAvailability, detect_pro_availability  # noqa: E402
 from .replay import (  # noqa: E402
     ActTimingRecord,
     DEFAULT_DEMO_REPLAY_PATH,
@@ -35,6 +36,11 @@ from .replay import (  # noqa: E402
     format_timestamp_report,
     load_demo_snapshot,
     resolve_demo_plan_path,
+)
+from .scenarios import (  # noqa: E402
+    DemoScenario,
+    get_scenario,
+    list_pro_walkthrough_scenarios,
 )
 
 _SPEED_PRESETS: tuple[float, ...] = (0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
@@ -76,6 +82,9 @@ class DemoStudioWindow(Gtk.Window):
         self._controller: DemoReplayController | None = None
         self._preset_entries: list[tuple[str, Path]] = discover_demo_plans()
         self._selected_plan_path: Path | None = None
+        self._active_scenario_id: str | None = None
+        self._pro_availability: ProAvailability = detect_pro_availability(app=self._app)
+        self._pro_scenarios: list[DemoScenario] = []
         self._syncing_controls: bool = False
         self._last_ui_sync: float = 0.0
         self._last_timing_records: list[ActTimingRecord] = []
@@ -127,6 +136,7 @@ class DemoStudioWindow(Gtk.Window):
         root.append(subtitle)
 
         root.append(self._build_plan_section())
+        root.append(self._build_pro_walkthroughs_section())
         root.append(self._build_transport_section())
         root.append(self._build_speed_timing_section())
         root.append(self._build_options_section())
@@ -168,6 +178,133 @@ class DemoStudioWindow(Gtk.Window):
 
         return frame
 
+    def _build_pro_walkthroughs_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Pro Walkthroughs")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        frame.set_child(box)
+
+        self._pro_status_label = Gtk.Label(label=self._pro_availability.reason)
+        self._pro_status_label.set_xalign(0.0)
+        self._pro_status_label.set_wrap(True)
+        self._pro_status_label.add_css_class("dim-label")
+        box.append(self._pro_status_label)
+
+        self._pro_scenario_dropdown = Gtk.DropDown(model=Gtk.StringList.new([]))
+        self._pro_scenario_dropdown.set_hexpand(True)
+        self._pro_scenario_dropdown.connect(
+            "notify::selected", self._on_pro_scenario_selected
+        )
+        box.append(self._pro_scenario_dropdown)
+
+        self._pro_subclips_check = Gtk.CheckButton(label="Show modular sub-clips")
+        self._pro_subclips_check.set_active(False)
+        self._pro_subclips_check.connect(
+            "toggled", lambda _b: self._populate_pro_scenarios()
+        )
+        box.append(self._pro_subclips_check)
+
+        self._pro_scenario_info_label = Gtk.Label(label="")
+        self._pro_scenario_info_label.set_xalign(0.0)
+        self._pro_scenario_info_label.set_wrap(True)
+        self._pro_scenario_info_label.add_css_class("dim-label")
+        box.append(self._pro_scenario_info_label)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_row.set_homogeneous(True)
+        self._pro_select_btn = Gtk.Button(label="Load Walkthrough")
+        self._pro_select_btn.connect("clicked", self._on_load_pro_walkthrough_clicked)
+        self._pro_play_btn = Gtk.Button(label="Play Walkthrough")
+        self._pro_play_btn.add_css_class("suggested-action")
+        self._pro_play_btn.connect("clicked", self._on_play_pro_walkthrough_clicked)
+        btn_row.append(self._pro_select_btn)
+        btn_row.append(self._pro_play_btn)
+        box.append(btn_row)
+
+        self._pro_walkthroughs_frame = frame
+        self._populate_pro_scenarios()
+        self._apply_pro_availability_ui()
+        return frame
+
+    def _populate_pro_scenarios(self) -> None:
+        include_sub = bool(self._pro_subclips_check.get_active())
+        self._pro_scenarios = list_pro_walkthrough_scenarios(include_subclips=include_sub)
+        labels = [sc.title for sc in self._pro_scenarios] or ["No Pro walkthroughs"]
+        self._syncing_controls = True
+        try:
+            self._pro_scenario_dropdown.set_model(Gtk.StringList.new(labels))
+            self._pro_scenario_dropdown.set_selected(0)
+        finally:
+            self._syncing_controls = False
+        self._refresh_pro_scenario_info()
+
+    def _apply_pro_availability_ui(self) -> None:
+        avail = self._pro_availability
+        self._pro_walkthroughs_frame.set_visible(avail.installed)
+        controls_enabled = avail.available and bool(self._pro_scenarios)
+        for widget in (
+            self._pro_scenario_dropdown,
+            self._pro_subclips_check,
+            self._pro_select_btn,
+            self._pro_play_btn,
+        ):
+            widget.set_sensitive(controls_enabled)
+        if not avail.installed:
+            self._pro_status_label.set_text("EstiSketch Pro add-on is not installed.")
+        elif not avail.licensed:
+            self._pro_status_label.set_text(
+                "Pro license required to run Pro Walkthroughs."
+            )
+        else:
+            self._pro_status_label.set_text(
+                f"{len(self._pro_scenarios)} Pro walkthrough preset(s) ready."
+            )
+
+    def _selected_pro_scenario(self) -> DemoScenario | None:
+        idx = int(self._pro_scenario_dropdown.get_selected())
+        if 0 <= idx < len(self._pro_scenarios):
+            return self._pro_scenarios[idx]
+        return None
+
+    def _refresh_pro_scenario_info(self) -> None:
+        sc = self._selected_pro_scenario()
+        if sc is None:
+            self._pro_scenario_info_label.set_text("")
+            return
+        self._pro_scenario_info_label.set_text(sc.description)
+
+    def _on_pro_scenario_selected(self, _dd: Gtk.DropDown, _pspec: object) -> None:
+        self._refresh_pro_scenario_info()
+
+    def _activate_pro_scenario(self, scenario: DemoScenario) -> bool:
+        if not self._pro_availability.available:
+            self._reset_idle_ui(self._pro_availability.reason)
+            return False
+        try:
+            resolved = resolve_demo_plan_path(scenario.plan_rel_path)
+        except FileNotFoundError as exc:
+            self._reset_idle_ui(f"Missing plan: {exc}")
+            return False
+        self._active_scenario_id = scenario.scenario_id
+        self._set_selected_plan(resolved)
+        self._phase_label.set_text(f"Walkthrough Ready: {scenario.title}")
+        self._refresh_idle_clock()
+        return True
+
+    def _on_load_pro_walkthrough_clicked(self, _btn: Gtk.Button) -> None:
+        sc = self._selected_pro_scenario()
+        if sc is not None:
+            self._activate_pro_scenario(sc)
+
+    def _on_play_pro_walkthrough_clicked(self, _btn: Gtk.Button) -> None:
+        sc = self._selected_pro_scenario()
+        if sc is None or not self._activate_pro_scenario(sc):
+            return
+        self._on_play_pause_clicked(self._play_pause_btn)
+
     def _build_transport_section(self) -> Gtk.Frame:
         frame = Gtk.Frame(label="Playback & Progress")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -205,7 +342,8 @@ class DemoStudioWindow(Gtk.Window):
         self._start_delay_spin.set_digits(1)
         self._start_delay_spin.set_value(DEFAULT_START_DELAY_SEC)
         self._start_delay_spin.set_tooltip_text(
-            "Countdown before playback starts so you can move or minimize Demo Studio (0 = immediate)"
+            "Countdown before playback starts so you can move or minimize Demo Studio "
+            "(0 = immediate)"
         )
         delay_row.append(self._start_delay_spin)
 
@@ -233,6 +371,12 @@ class DemoStudioWindow(Gtk.Window):
         self._progress_bar = Gtk.ProgressBar()
         self._progress_bar.set_fraction(0.0)
         box.append(self._progress_bar)
+
+        self._cue_label = Gtk.Label(label="Cue: —")
+        self._cue_label.set_xalign(0.0)
+        self._cue_label.set_wrap(True)
+        self._cue_label.add_css_class("dim-label")
+        box.append(self._cue_label)
 
         jump_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         jump_row.set_homogeneous(True)
@@ -462,9 +606,17 @@ class DemoStudioWindow(Gtk.Window):
         self._plan_info_label.set_text(summarize_plan_file(self._selected_plan_path))
         self._update_transport_sensitivity()
 
+    def set_voiceover_cue(self, cue_label: str) -> None:
+        """Update the live voiceover cue label shown during screen capture."""
+        clean = str(cue_label or "").strip()
+        self._cue_label.set_text(f"Cue: {clean}" if clean else "Cue: —")
+
     def _on_preset_selected(self, dropdown: Gtk.DropDown, _pspec: object) -> None:
+        if self._syncing_controls:
+            return
         idx = int(dropdown.get_selected())
         if 0 <= idx < len(self._preset_entries):
+            self._active_scenario_id = None
             self._set_selected_plan(self._preset_entries[idx][1])
 
     def _on_browse_clicked(self, _btn: Gtk.Button) -> None:
@@ -478,20 +630,27 @@ class DemoStudioWindow(Gtk.Window):
             if self._selected_plan_path is not None
             else None
         )
+
+        def _on_chosen(chosen: str) -> None:
+            self._active_scenario_id = None
+            self._set_selected_plan(Path(chosen))
+
         open_file_dialog(
             self,
             "Choose Floor Plan for Demo Replay",
             [flt],
-            lambda chosen: self._set_selected_plan(Path(chosen)),
+            _on_chosen,
             default_filter=flt,
             initial_folder=initial_dir,
         )
 
     def _bind_existing_controller(self, ctrl: DemoReplayController) -> None:
         self._controller = ctrl
+        self._active_scenario_id = getattr(ctrl, "_scenario_id", None)
         self._set_selected_plan(ctrl.plan_path)
         ctrl._on_state_changed = self._on_controller_state_changed
         ctrl._on_finished = self._on_controller_finished
+        ctrl._on_cue_changed = self.set_voiceover_cue
         self._syncing_controls = True
         try:
             self._speed_scale.set_value(ctrl.speed)
@@ -518,6 +677,8 @@ class DemoStudioWindow(Gtk.Window):
             config=cfg,
             on_finished=self._on_controller_finished,
             on_state_changed=self._on_controller_state_changed,
+            scenario_id=self._active_scenario_id,
+            on_cue_changed=self.set_voiceover_cue,
         )
         self._controller = ctrl
         setattr(self._app, "_demo_controller", ctrl)
@@ -538,6 +699,7 @@ class DemoStudioWindow(Gtk.Window):
         self._stop_btn.set_sensitive(False)
         self._phase_label.set_text(phase_text)
         self._progress_bar.set_fraction(0.0)
+        self.set_voiceover_cue("")
         self._refresh_idle_clock()
         if self._was_auto_minimized:
             self._was_auto_minimized = False
@@ -694,7 +856,11 @@ class DemoStudioWindow(Gtk.Window):
     def _on_jump_to_act(self, act_number: int) -> None:
         def _do_jump() -> None:
             ctrl = self._controller
-            if ctrl is None or ctrl.plan_path != self._selected_plan_path:
+            if (
+                ctrl is None
+                or ctrl.plan_path != self._selected_plan_path
+                or getattr(ctrl, "_scenario_id", None) != self._active_scenario_id
+            ):
                 if ctrl is not None:
                     ctrl.abort()
                 ctrl = self._ensure_controller()
@@ -750,6 +916,19 @@ class DemoStudioWindow(Gtk.Window):
 
     def _refresh_idle_clock(self) -> None:
         speed = max(MIN_SPEED, float(self._speed_scale.get_value()))
+        if self._active_scenario_id is not None and self._selected_plan_path is not None:
+            try:
+                snap = load_demo_snapshot(self._selected_plan_path)
+                sc = get_scenario(self._active_scenario_id)
+                if sc.builder is not None:
+                    choreo = sc.builder(snap, self._current_config())
+                    total_demo = choreo.total_duration
+                    self._clock_label.set_text(
+                        f"00:00.0 / {format_timestamp(total_demo / speed)}"
+                    )
+                    return
+            except Exception:
+                pass
         total_demo = (
             float(self._act1_spin.get_value())
             + float(self._act2_spin.get_value())
@@ -802,6 +981,10 @@ class DemoStudioWindow(Gtk.Window):
             f"{format_timestamp(state.elapsed_sec)} / {format_timestamp(state.total_sec)}"
         )
         self._progress_bar.set_fraction(state.fraction)
+        if state.running:
+            self.set_voiceover_cue(state.cue_label)
+        elif not state.running:
+            self.set_voiceover_cue("")
 
         if abs(self._speed_scale.get_value() - state.speed) > 1e-3:
             self._syncing_controls = True
@@ -835,6 +1018,7 @@ class DemoStudioWindow(Gtk.Window):
         if (
             self._controller is not None
             and self._controller.plan_path == self._selected_plan_path
+            and getattr(self._controller, "_scenario_id", None) == self._active_scenario_id
         ):
             recs = self._controller.get_timing_records()
             if recs:
@@ -845,7 +1029,12 @@ class DemoStudioWindow(Gtk.Window):
             return [], False
         snap = load_demo_snapshot(self._selected_plan_path)
         cfg = self._current_config()
-        choreo = build_demo_choreography(snap, cfg)
+        if self._active_scenario_id is not None:
+            sc = get_scenario(self._active_scenario_id)
+            assert sc.builder is not None
+            choreo = sc.builder(snap, cfg)
+        else:
+            choreo = build_demo_choreography(snap, cfg)
         speed = float(self._speed_scale.get_value())
         return compute_planned_timing_records(choreo, speed=speed), False
 
@@ -888,6 +1077,7 @@ class DemoStudioWindow(Gtk.Window):
         metadata = {
             "plan": self._selected_plan_path.name if self._selected_plan_path else "",
             "plan_path": str(self._selected_plan_path or ""),
+            "scenario_id": self._active_scenario_id,
             "speed": round(speed, 3),
             "recorded": is_recorded,
             "realistic_object_placement": cfg.realistic_object_placement,
