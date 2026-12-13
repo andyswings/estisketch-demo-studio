@@ -85,6 +85,11 @@ class DemoStudioWindow(Gtk.Window):
         self._active_scenario_id: str | None = None
         self._pro_availability: ProAvailability = detect_pro_availability(app=self._app)
         self._pro_scenarios: list[DemoScenario] = []
+        self._episode_target_durations: dict[str, float] = {
+            sc.scenario_id: float(sc.default_target_sec)
+            for sc in list_pro_walkthrough_scenarios(include_subclips=True)
+            if float(getattr(sc, "default_target_sec", 0.0) or 0.0) > 0.0
+        }
         self._syncing_controls: bool = False
         self._last_ui_sync: float = 0.0
         self._last_timing_records: list[ActTimingRecord] = []
@@ -207,6 +212,30 @@ class DemoStudioWindow(Gtk.Window):
         )
         box.append(self._pro_subclips_check)
 
+        len_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        len_row.append(Gtk.Label(label="Target length:"))
+        self._pro_target_min_spin = Gtk.SpinButton.new_with_range(0, 60, 1)
+        self._pro_target_min_spin.set_digits(0)
+        self._pro_target_min_spin.set_tooltip_text("Target episode minutes")
+        self._pro_target_min_spin.connect("value-changed", self._on_pro_target_length_changed)
+        len_row.append(self._pro_target_min_spin)
+        len_row.append(Gtk.Label(label="m"))
+
+        self._pro_target_sec_spin = Gtk.SpinButton.new_with_range(0, 59, 5)
+        self._pro_target_sec_spin.set_digits(0)
+        self._pro_target_sec_spin.set_tooltip_text("Target episode seconds")
+        self._pro_target_sec_spin.connect("value-changed", self._on_pro_target_length_changed)
+        len_row.append(self._pro_target_sec_spin)
+        len_row.append(Gtk.Label(label="s"))
+
+        self._pro_target_reset_btn = Gtk.Button(label="Reset")
+        self._pro_target_reset_btn.set_tooltip_text(
+            "Reset selected episode to its default script target length"
+        )
+        self._pro_target_reset_btn.connect("clicked", self._on_pro_target_reset_clicked)
+        len_row.append(self._pro_target_reset_btn)
+        box.append(len_row)
+
         self._pro_scenario_info_label = Gtk.Label(label="")
         self._pro_scenario_info_label.set_xalign(0.0)
         self._pro_scenario_info_label.set_wrap(True)
@@ -239,6 +268,7 @@ class DemoStudioWindow(Gtk.Window):
             self._pro_scenario_dropdown.set_selected(0)
         finally:
             self._syncing_controls = False
+        self._sync_pro_target_spins()
         self._refresh_pro_scenario_info()
 
     def _apply_pro_availability_ui(self) -> None:
@@ -248,6 +278,9 @@ class DemoStudioWindow(Gtk.Window):
         for widget in (
             self._pro_scenario_dropdown,
             self._pro_subclips_check,
+            self._pro_target_min_spin,
+            self._pro_target_sec_spin,
+            self._pro_target_reset_btn,
             self._pro_select_btn,
             self._pro_play_btn,
         ):
@@ -276,7 +309,70 @@ class DemoStudioWindow(Gtk.Window):
             return
         self._pro_scenario_info_label.set_text(sc.description)
 
+    def get_episode_target_seconds(self, scenario_id: str | None = None) -> float:
+        """Return configured target duration in seconds for ``scenario_id``."""
+        sid = scenario_id
+        if sid is None:
+            sc = self._selected_pro_scenario()
+            sid = sc.scenario_id if sc is not None else None
+        if sid is None:
+            return 0.0
+        if sid in self._episode_target_durations:
+            return float(self._episode_target_durations[sid])
+        try:
+            sc_obj = get_scenario(sid)
+            if float(sc_obj.default_target_sec) > 0.0:
+                return float(sc_obj.default_target_sec)
+        except KeyError:
+            pass
+        return 480.0
+
+    def set_episode_target_seconds(self, scenario_id: str, seconds: float) -> float:
+        """Set target duration in seconds for ``scenario_id`` and sync UI controls."""
+        clamped = max(5.0, min(3659.0, float(seconds)))
+        self._episode_target_durations[scenario_id] = clamped
+        selected = self._selected_pro_scenario()
+        if selected is not None and selected.scenario_id == scenario_id:
+            self._sync_pro_target_spins()
+        if self._controller is None or not self._controller.get_progress_state().running:
+            self._refresh_idle_clock()
+        return clamped
+
+    def _sync_pro_target_spins(self) -> None:
+        sc = self._selected_pro_scenario()
+        total = self.get_episode_target_seconds(sc.scenario_id if sc is not None else None)
+        whole = max(5, int(round(total)))
+        mins = min(60, whole // 60)
+        secs = min(59, whole % 60)
+        self._syncing_controls = True
+        try:
+            self._pro_target_min_spin.set_value(mins)
+            self._pro_target_sec_spin.set_value(secs)
+        finally:
+            self._syncing_controls = False
+
+    def _on_pro_target_length_changed(self, _spin: Gtk.SpinButton) -> None:
+        if self._syncing_controls:
+            return
+        sc = self._selected_pro_scenario()
+        if sc is None:
+            return
+        mins = int(self._pro_target_min_spin.get_value())
+        secs = int(self._pro_target_sec_spin.get_value())
+        total = max(5.0, float(mins * 60 + secs))
+        self._episode_target_durations[sc.scenario_id] = total
+        if self._controller is None or not self._controller.get_progress_state().running:
+            self._refresh_idle_clock()
+
+    def _on_pro_target_reset_clicked(self, _btn: Gtk.Button) -> None:
+        sc = self._selected_pro_scenario()
+        if sc is None:
+            return
+        default_sec = float(sc.default_target_sec) if sc.default_target_sec > 0.0 else 480.0
+        self.set_episode_target_seconds(sc.scenario_id, default_sec)
+
     def _on_pro_scenario_selected(self, _dd: Gtk.DropDown, _pspec: object) -> None:
+        self._sync_pro_target_spins()
         self._refresh_pro_scenario_info()
 
     def _activate_pro_scenario(self, scenario: DemoScenario) -> bool:
@@ -571,6 +667,11 @@ class DemoStudioWindow(Gtk.Window):
         return False
 
     def _current_config(self) -> DemoReplayConfig:
+        sc_target = (
+            self.get_episode_target_seconds(self._active_scenario_id)
+            if self._active_scenario_id is not None
+            else None
+        )
         return DemoReplayConfig(
             act1_target_sec=float(self._act1_spin.get_value()),
             act2_target_sec=float(self._act2_spin.get_value()),
@@ -580,6 +681,8 @@ class DemoStudioWindow(Gtk.Window):
             show_snap_badges=bool(self._snap_check.get_active()),
             show_canvas_status_pill=not bool(self._clean_capture_check.get_active()),
             realistic_object_placement=bool(self._realistic_placement_check.get_active()),
+            scenario_target_sec=sc_target,
+            episode_target_durations=dict(self._episode_target_durations),
         )
 
     def _has_valid_plan(self) -> bool:
@@ -1078,6 +1181,11 @@ class DemoStudioWindow(Gtk.Window):
             "plan": self._selected_plan_path.name if self._selected_plan_path else "",
             "plan_path": str(self._selected_plan_path or ""),
             "scenario_id": self._active_scenario_id,
+            "scenario_target_sec": (
+                self.get_episode_target_seconds(self._active_scenario_id)
+                if self._active_scenario_id is not None
+                else None
+            ),
             "speed": round(speed, 3),
             "recorded": is_recorded,
             "realistic_object_placement": cfg.realistic_object_placement,

@@ -74,6 +74,8 @@ class DemoReplayConfig:
     show_canvas_status_pill: bool = False
     realistic_object_placement: bool = True
     timing_export_path: str | Path | None = None
+    scenario_target_sec: float | None = None
+    episode_target_durations: dict[str, float] = field(default_factory=dict)
 
 
 class StartCountdown:
@@ -2264,6 +2266,11 @@ class DemoReplayController:
             "plan": self.plan_path.name,
             "plan_path": str(self.plan_path),
             "scenario_id": self._scenario_id,
+            "scenario_target_sec": (
+                round(self.choreography.total_duration, 3)
+                if self._scenario_id is not None
+                else None
+            ),
             "speed": round(self._speed, 3),
             "recorded": recorded,
             "realistic_object_placement": bool(self.config.realistic_object_placement),
@@ -2936,6 +2943,8 @@ class DemoReplayController:
             _idx, wall, win, ratio = found
             delta = float(payload.get("delta_width", 24.0))
             win.width = min(144.0, float(win.width) + delta)
+            if payload.get("window_type"):
+                win.window_type = str(payload["window_type"])
             if wall is not None:
                 pt = _opening_model_point(wall, ratio)
                 self._target_window_hint = pt

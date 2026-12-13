@@ -812,11 +812,35 @@ def run_pro_export(
     stem: str,
     temp_price_book_path: Path | None = None,
 ) -> list[Path]:
-    """Run an ``estisketch_pro`` DXF or multi-tab Excel export to ``output_dir``."""
+    """Run an ``estisketch_pro`` DXF, Excel, or Takeoff TXT/CSV export to ``output_dir``."""
     kind = str(fmt or "").strip().lower()
     output_dir.mkdir(parents=True, exist_ok=True)
     safe_stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in stem).strip("_")
     safe_stem = safe_stem or "estisketch_pro_export"
+
+    if kind in ("takeoff_txt_csv", "txt", "csv"):
+        takeoff_mod = importlib.import_module("estisketch_pro.Dialogs.takeoff_dialog")
+        engine_pkg = importlib.import_module("estisketch_pro.TakeoffEngine")
+        t_ctrl = takeoff_mod.TakeoffController(canvas)
+        written: list[Path] = []
+        if kind in ("takeoff_txt_csv", "txt"):
+            txt_path = output_dir / f"{safe_stem}_takeoff.txt"
+            engine_pkg.export_takeoff_txt(
+                t_ctrl.result,
+                t_ctrl.checks,
+                project_name=safe_stem,
+                path=str(txt_path),
+            )
+            written.append(txt_path)
+        if kind in ("takeoff_txt_csv", "csv"):
+            csv_path = output_dir / f"{safe_stem}_takeoff.csv"
+            engine_pkg.export_takeoff_csv(
+                t_ctrl.result,
+                path=str(csv_path),
+                include_cut_list=True,
+            )
+            written.append(csv_path)
+        return written
 
     sched_pkg = importlib.import_module("estisketch_pro.Schedules")
     report = sched_pkg.build_schedules(canvas)

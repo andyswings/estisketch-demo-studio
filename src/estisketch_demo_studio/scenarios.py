@@ -65,6 +65,7 @@ class DemoScenario:
     requires_pro: bool = True
     parent_scenario_id: str | None = None
     clip_label: str = "Full Episode"
+    default_target_sec: float = 0.0
     builder: Callable[[DemoProjectSnapshot, DemoReplayConfig], DemoChoreography] | None = None
 
 
@@ -148,10 +149,92 @@ def validate_scenario_steps(choreography: DemoChoreography) -> list[str]:
     return errors
 
 
+_FIXED_STEP_KINDS: frozenset[str] = frozenset(
+    {
+        "load_plan",
+        "set_view_mode",
+        "pro_open_dialog",
+        "pro_close_dialog",
+        "pro_export_file",
+    }
+)
+
+
+def resolve_scenario_target_sec(
+    scenario_id: str,
+    default_sec: float,
+    config: DemoReplayConfig | None,
+) -> float:
+    """Resolve effective target duration in seconds for ``scenario_id``."""
+    target = float(default_sec)
+    if config is not None:
+        explicit = getattr(config, "scenario_target_sec", None)
+        if explicit is not None and float(explicit) > 0.0:
+            target = float(explicit)
+        else:
+            per_ep = getattr(config, "episode_target_durations", None) or {}
+            if scenario_id in per_ep and float(per_ep[scenario_id]) > 0.0:
+                target = float(per_ep[scenario_id])
+    return max(5.0, target)
+
+
+def rescale_scenario_steps(
+    steps: list[DemoStep],
+    target_total_sec: float,
+    *,
+    min_step: float = 0.05,
+) -> list[DemoStep]:
+    """Scale scenario steps proportionally by phase while keeping open/close steps snappy."""
+    if not steps:
+        return steps
+    target = max(min_step * len(steps), float(target_total_sec))
+    raw_total = sum(max(1e-6, float(s.duration)) for s in steps)
+    if raw_total <= 0.0:
+        return steps
+
+    groups: list[list[DemoStep]] = []
+    for step in steps:
+        key = (step.act, step.phase)
+        if not groups or (groups[-1][0].act, groups[-1][0].phase) != key:
+            groups.append([step])
+        else:
+            groups[-1].append(step)
+
+    for grp in groups:
+        grp_raw = sum(max(1e-6, float(s.duration)) for s in grp)
+        grp_target = target * (grp_raw / raw_total)
+        fixed = [s for s in grp if s.kind in _FIXED_STEP_KINDS]
+        flex = [s for s in grp if s.kind not in _FIXED_STEP_KINDS]
+        fixed_caps = [min(float(s.duration), 1.2) for s in fixed]
+        fixed_sum = sum(fixed_caps)
+
+        if flex and fixed_sum < grp_target - min_step * len(flex):
+            for s, cap in zip(fixed, fixed_caps):
+                s.duration = max(min_step, cap)
+            flex_budget = grp_target - sum(s.duration for s in fixed)
+            flex_raw = sum(max(1e-6, float(s.duration)) for s in flex)
+            for s in flex:
+                s.duration = max(min_step, flex_budget * (float(s.duration) / flex_raw))
+        else:
+            for s in grp:
+                s.duration = max(min_step, grp_target * (float(s.duration) / grp_raw))
+
+    cur_sum = sum(s.duration for s in steps)
+    if cur_sum > 0.0:
+        renorm = target / cur_sum
+        for s in steps:
+            s.duration *= renorm
+    return steps
+
+
 def _choreography_from_steps(
     snapshot: DemoProjectSnapshot,
     steps: list[DemoStep],
+    *,
+    target_total_sec: float | None = None,
 ) -> DemoChoreography:
+    if target_total_sec is not None and target_total_sec > 0.0:
+        rescale_scenario_steps(steps, target_total_sec)
     act1 = sum(s.duration for s in steps if s.act == 1)
     act2 = sum(s.duration for s in steps if s.act == 2)
     act3 = sum(s.duration for s in steps if s.act == 3)
@@ -165,16 +248,16 @@ def _choreography_from_steps(
 
 
 # ---------------------------------------------------------------------------
-# Episode 1: Framing & Material Takeoff Walkthrough
+# Episode 1: Framing & Material Takeoff Walkthrough (default 9:00 = 540s)
 # ---------------------------------------------------------------------------
 
-def _ep01_act1_split_orbit() -> list[DemoStep]:
-    phase = "Act 1 — Project Overview & Split 2D/3D"
+def _ep01_phase1_split_orbit() -> list[DemoStep]:
+    phase = "Split 2D/3D Overview & Roof/Garage Orbit"
     return [
         DemoStep(act=1, phase=phase, kind="load_plan", duration=0.8, payload={"fit": True}),
         wait_for_voiceover_beat(
-            2.2,
-            "VO: Open 2-story 3-bed home with attached garage",
+            4.2,
+            "0:00 — Open 2-story 3-bed house with attached garage in Split 2D/3D",
             act=1,
             phase=phase,
         ),
@@ -190,52 +273,89 @@ def _ep01_act1_split_orbit() -> list[DemoStep]:
             act=1,
             phase=phase,
             kind="orbit_3d",
-            duration=4.2,
+            duration=18.0,
             payload={
-                "orbit_dx": 195.0,
-                "orbit_dy": -12.0,
+                "orbit_dx": 180.0,
+                "orbit_dy": -14.0,
                 "zoom_delta": 0.4,
                 "sun_start": 14.0,
-                "sun_end": 15.2,
-                "hud": "Split 2D/3D — Two-Story Exterior Framing Model",
+                "sun_end": 15.0,
+                "hud": "Split 2D/3D — Roof Framing & Garage Tie-In",
             },
         ),
         wait_for_voiceover_beat(
-            1.8,
-            "VO: Inspect 2D plan alongside live 3D massing before takeoff",
+            4.0,
+            "Inspect roof framing, garage tie-in & second-story plate heights",
             act=1,
             phase=phase,
+        ),
+        DemoStep(
+            act=1,
+            phase=phase,
+            kind="orbit_3d",
+            duration=16.2,
+            payload={
+                "orbit_dx": 140.0,
+                "orbit_dy": 18.0,
+                "zoom_delta": -0.2,
+                "sun_start": 15.0,
+                "sun_end": 14.2,
+                "hud": "Second-Story Plate Heights & Real 3D Wall Geometry",
+            },
         ),
         DemoStep(act=1, phase=phase, kind="set_view_mode", duration=0.5, payload={"mode": "2d"}),
     ]
 
 
-def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[DemoStep]:
-    phase_asm = "Act 2 — 2x6 Exterior Wall Assemblies"
-    phase_to = "Act 2 — Trade Takeoff & Lumber Optimization"
+def _ep01_phase2_assemblies(*, include_load: bool = False) -> list[DemoStep]:
+    phase = "Wall Assemblies — 2x4 to 2x6 16\" O.C."
     steps: list[DemoStep] = []
     if include_load:
         steps.append(
-            DemoStep(act=2, phase=phase_asm, kind="load_plan", duration=0.6, payload={"fit": True})
+            DemoStep(act=1, phase=phase, kind="load_plan", duration=0.6, payload={"fit": True})
         )
     steps.extend(
         [
             DemoStep(
-                act=2,
-                phase=phase_asm,
+                act=1,
+                phase=phase,
                 kind="pro_open_dialog",
-                duration=0.7,
+                duration=0.8,
                 payload={"dialog": "assemblies"},
             ),
+            wait_for_voiceover_beat(
+                6.0,
+                "0:45 — Assign exterior wall assemblies without redrawing",
+                act=1,
+                phase=phase,
+            ),
             DemoStep(
-                act=2,
-                phase=phase_asm,
+                act=1,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=2.4,
+                duration=16.0,
                 payload={
                     "dialog": "assemblies",
                     "actions": [
                         {"action": "switch_tab", "tab": "Wall Assemblies"},
+                        {"action": "select_listbox_row", "text": "2x4"},
+                    ],
+                },
+            ),
+            wait_for_voiceover_beat(
+                18.0,
+                "Keep interior partitions at 2x4; switch exterior shell to 2x6 16\" O.C.",
+                act=1,
+                phase=phase,
+            ),
+            DemoStep(
+                act=1,
+                phase=phase,
+                kind="pro_interact_dialog",
+                duration=26.0,
+                payload={
+                    "dialog": "assemblies",
+                    "actions": [
                         {"action": "select_listbox_row", "text": "2x6 Exterior R-21"},
                         {"action": "set_spin_button", "label": "Stud Spacing", "value": 16.0},
                         {"action": "click_button", "label": "Apply Exterior"},
@@ -243,30 +363,50 @@ def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[Dem
                 },
             ),
             wait_for_voiceover_beat(
-                2.2,
-                "VO: Set all exterior walls to 2x6 16-inch O.C. R-21 assembly",
-                act=2,
-                phase=phase_asm,
+                22.7,
+                "OSB sheathing & housewrap applied across exterior walls automatically",
+                act=1,
+                phase=phase,
             ),
             DemoStep(
-                act=2,
-                phase=phase_asm,
+                act=1,
+                phase=phase,
                 kind="pro_close_dialog",
-                duration=0.4,
+                duration=0.5,
                 payload={"dialog": "assemblies"},
             ),
+        ]
+    )
+    return steps
+
+
+def _ep01_phase3_takeoff_trades(*, include_load: bool = False) -> list[DemoStep]:
+    phase = "Material Takeoff — Trade Breakdown"
+    steps: list[DemoStep] = []
+    if include_load:
+        steps.append(
+            DemoStep(act=2, phase=phase, kind="load_plan", duration=0.6, payload={"fit": True})
+        )
+    steps.extend(
+        [
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_open_dialog",
                 duration=0.8,
                 payload={"dialog": "takeoff"},
             ),
+            wait_for_voiceover_beat(
+                8.0,
+                "2:15 — Launch Material Takeoff broken down by trade",
+                act=2,
+                phase=phase,
+            ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=1.6,
+                duration=18.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
@@ -278,9 +418,9 @@ def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[Dem
             ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=1.6,
+                duration=18.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
@@ -291,9 +431,9 @@ def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[Dem
             ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=1.8,
+                duration=22.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
@@ -304,46 +444,113 @@ def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[Dem
             ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=1.8,
+                duration=20.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
-                        {"action": "set_dropdown", "label": "Trade:", "selection": "Exterior"},
                         {"action": "set_dropdown", "label": "Trade:", "selection": "Roof Framing"},
+                        {"action": "set_dropdown", "label": "Trade:", "selection": "Exterior"},
+                        {"action": "scroll", "fraction": 0.40},
+                    ],
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=phase,
+                kind="pro_interact_dialog",
+                duration=20.0,
+                payload={
+                    "dialog": "takeoff",
+                    "actions": [
                         {"action": "set_dropdown", "label": "Trade:", "selection": "Interior"},
                         {"action": "set_dropdown", "label": "Trade:", "selection": "All Trades"},
+                        {"action": "scroll", "fraction": 0.25},
+                    ],
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=phase,
+                kind="pro_interact_dialog",
+                duration=16.0,
+                payload={
+                    "dialog": "takeoff",
+                    "actions": [
+                        {"action": "switch_tab", "tab": "Scope & Exclusions"},
+                        {"action": "scroll", "fraction": 0.30},
+                        {"action": "switch_tab", "tab": "Takeoff Table"},
                     ],
                 },
             ),
             wait_for_voiceover_beat(
-                2.0,
-                "VO: Review Foundation, Floor, Wall, Roof, Exterior & Interior trades",
+                12.2,
+                "Auto-deduct rough openings; tally king studs, jack studs & headers",
                 act=2,
-                phase=phase_to,
+                phase=phase,
+            ),
+        ]
+    )
+    return steps
+
+
+def _ep01_phase4_assumptions_lumber(*, reopen_takeoff: bool = False) -> list[DemoStep]:
+    phase = "Takeoff Assumptions & Lumber Optimization"
+    steps: list[DemoStep] = []
+    if reopen_takeoff:
+        steps.append(
+            DemoStep(
+                act=2,
+                phase=phase,
+                kind="pro_open_dialog",
+                duration=0.8,
+                payload={"dialog": "takeoff"},
+            )
+        )
+    steps.extend(
+        [
+            wait_for_voiceover_beat(
+                8.0,
+                "4:30 — Open Takeoff Assumptions & Lumber Optimization",
+                act=2,
+                phase=phase,
             ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=2.4,
+                duration=36.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
                         {"action": "switch_tab", "tab": "Assumptions"},
+                        {"action": "set_entry", "label": "plate_stock_ft", "text": "8"},
                         {"action": "set_entry", "label": "plate_stock_ft", "text": "10"},
                         {"action": "set_entry", "label": "plate_stock_ft", "text": "12"},
                         {"action": "set_entry", "label": "lumber_stock_ft", "text": "16"},
-                        {"action": "set_entry", "label": "sheathing_waste_pct", "text": "8"},
                     ],
                 },
             ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_interact_dialog",
-                duration=2.2,
+                duration=24.0,
+                payload={
+                    "dialog": "takeoff",
+                    "actions": [
+                        {"action": "set_entry", "label": "corner_studs", "text": "3"},
+                        {"action": "set_entry", "label": "sheathing_waste_pct", "text": "8"},
+                        {"action": "set_entry", "label": "drywall_waste_pct", "text": "10"},
+                    ],
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=phase,
+                kind="pro_interact_dialog",
+                duration=30.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
@@ -353,21 +560,22 @@ def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[Dem
                             "label": "Optimize stock lengths",
                             "active": True,
                         },
-                        {"action": "scroll", "fraction": 0.35},
+                        {"action": "click_button", "label": "Recalculate"},
+                        {"action": "scroll", "fraction": 0.40},
                     ],
                 },
             ),
             wait_for_voiceover_beat(
-                2.4,
-                "VO: Toggle stock-length optimization across 10', 12', and 16' lumber",
+                21.5,
+                "Convert raw plate & header LF into purchasable 8'-16' stick counts",
                 act=2,
-                phase=phase_to,
+                phase=phase,
             ),
             DemoStep(
                 act=2,
-                phase=phase_to,
+                phase=phase,
                 kind="pro_close_dialog",
-                duration=0.4,
+                duration=0.5,
                 payload={"dialog": "takeoff"},
             ),
         ]
@@ -375,8 +583,8 @@ def _ep01_act2_assemblies_and_takeoff(*, include_load: bool = False) -> list[Dem
     return steps
 
 
-def _ep01_act3_live_recalc(*, include_load: bool = False) -> list[DemoStep]:
-    phase = "Act 3 — Live Window Edit & Takeoff Recalculation"
+def _ep01_phase5_window_recalc(*, include_load: bool = False) -> list[DemoStep]:
+    phase = "Live 2D Window Resize & Takeoff Refresh"
     steps: list[DemoStep] = []
     if include_load:
         steps.append(
@@ -388,12 +596,12 @@ def _ep01_act3_live_recalc(*, include_load: bool = False) -> list[DemoStep]:
                 act=3,
                 phase=phase,
                 kind="camera_zoom_to",
-                duration=1.1,
+                duration=2.5,
                 payload={"target": "rear_living_window"},
             ),
             wait_for_voiceover_beat(
-                1.6,
-                "VO: Widen rear living room window by 24 inches in 2D",
+                10.0,
+                "6:30 — Widen rear living room window from 3-0 to 6-0 slider",
                 act=3,
                 phase=phase,
             ),
@@ -401,8 +609,18 @@ def _ep01_act3_live_recalc(*, include_load: bool = False) -> list[DemoStep]:
                 act=3,
                 phase=phase,
                 kind="modify_canvas_element",
-                duration=1.4,
-                payload={"op": "widen_window", "delta_width": 24.0},
+                duration=6.0,
+                payload={
+                    "op": "widen_window",
+                    "delta_width": 24.0,
+                    "window_type": "sliding",
+                },
+            ),
+            wait_for_voiceover_beat(
+                14.0,
+                "Return to Material Takeoff and refresh live calculations",
+                act=3,
+                phase=phase,
             ),
             DemoStep(
                 act=3,
@@ -415,19 +633,79 @@ def _ep01_act3_live_recalc(*, include_load: bool = False) -> list[DemoStep]:
                 act=3,
                 phase=phase,
                 kind="pro_interact_dialog",
-                duration=2.0,
+                duration=26.0,
                 payload={
                     "dialog": "takeoff",
                     "actions": [
                         {"action": "click_button", "label": "Recalculate"},
                         {"action": "set_dropdown", "label": "Trade:", "selection": "Framing"},
+                        {"action": "scroll", "fraction": 0.45},
+                    ],
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=phase,
+                kind="pro_interact_dialog",
+                duration=26.0,
+                payload={
+                    "dialog": "takeoff",
+                    "actions": [
                         {"action": "set_dropdown", "label": "Trade:", "selection": "Exterior"},
+                        {"action": "set_dropdown", "label": "Trade:", "selection": "Fasteners"},
+                        {"action": "scroll", "fraction": 0.30},
                     ],
                 },
             ),
             wait_for_voiceover_beat(
-                2.4,
-                "VO: Headers and exterior sheathing recalculate immediately",
+                19.7,
+                "Header size, sheathing deduction & fasteners update automatically",
+                act=3,
+                phase=phase,
+            ),
+        ]
+    )
+    return steps
+
+
+def _ep01_phase6_export_outro(*, reopen_takeoff: bool = False) -> list[DemoStep]:
+    phase = "Export Preview (TXT / CSV) & Episode 2 Outro"
+    steps: list[DemoStep] = []
+    if reopen_takeoff:
+        steps.append(
+            DemoStep(
+                act=3,
+                phase=phase,
+                kind="pro_open_dialog",
+                duration=0.8,
+                payload={"dialog": "takeoff"},
+            )
+        )
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=phase,
+                kind="pro_interact_dialog",
+                duration=14.0,
+                payload={
+                    "dialog": "takeoff",
+                    "actions": [
+                        {"action": "set_dropdown", "label": "Trade:", "selection": "All Trades"},
+                        {"action": "scroll", "fraction": 0.0},
+                    ],
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=phase,
+                kind="pro_export_file",
+                duration=1.2,
+                payload={"format": "takeoff_txt_csv"},
+            ),
+            wait_for_voiceover_beat(
+                29.3,
+                "8:15 — Auditable TXT / CSV material list ready; next: Episode 2 pricing",
                 act=3,
                 phase=phase,
             ),
@@ -435,7 +713,7 @@ def _ep01_act3_live_recalc(*, include_load: bool = False) -> list[DemoStep]:
                 act=3,
                 phase=phase,
                 kind="pro_close_dialog",
-                duration=0.4,
+                duration=0.5,
                 payload={"dialog": "takeoff"},
             ),
         ]
@@ -447,37 +725,41 @@ def build_ep01_framing_takeoff(
     snapshot: DemoProjectSnapshot,
     config: DemoReplayConfig | None = None,
 ) -> DemoChoreography:
-    """Episode 1: Framing, Assemblies & Material Takeoff walkthrough."""
-    _ = config
+    """Episode 1: Framing, Assemblies & Material Takeoff walkthrough (default 9:00)."""
+    target = resolve_scenario_target_sec("pro_ep01_framing_takeoff", 540.0, config)
     steps = (
-        _ep01_act1_split_orbit()
-        + _ep01_act2_assemblies_and_takeoff()
-        + _ep01_act3_live_recalc()
+        _ep01_phase1_split_orbit()
+        + _ep01_phase2_assemblies()
+        + _ep01_phase3_takeoff_trades()
+        + _ep01_phase4_assumptions_lumber()
+        + _ep01_phase5_window_recalc()
+        + _ep01_phase6_export_outro()
     )
-    return _choreography_from_steps(snapshot, steps)
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep01_clip1_assemblies(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(snapshot, _ep01_act1_split_orbit())
+    target = resolve_scenario_target_sec("pro_ep01_clip1_assemblies", 135.0, config)
+    steps = _ep01_phase1_split_orbit() + _ep01_phase2_assemblies()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep01_clip2_lumber_opt(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(
-        snapshot, _ep01_act2_assemblies_and_takeoff(include_load=True)
-    )
+    target = resolve_scenario_target_sec("pro_ep01_clip2_lumber_opt", 255.0, config)
+    steps = _ep01_phase3_takeoff_trades(include_load=True) + _ep01_phase4_assumptions_lumber()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep01_clip3_live_recalc(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(snapshot, _ep01_act3_live_recalc(include_load=True))
+    target = resolve_scenario_target_sec("pro_ep01_clip3_live_recalc", 150.0, config)
+    steps = _ep01_phase5_window_recalc(include_load=True) + _ep01_phase6_export_outro()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 # ---------------------------------------------------------------------------
@@ -718,29 +1000,29 @@ def build_ep02_pricing_estimate(
     config: DemoReplayConfig | None = None,
 ) -> DemoChoreography:
     """Episode 2: Material Pricing, Waste, Markup & Client Quote walkthrough."""
-    _ = config
+    target = resolve_scenario_target_sec("pro_ep02_pricing_estimate", 480.0, config)
     steps = (
         _ep02_act1_manage_materials()
         + _ep02_act2_estimate_cost()
         + _ep02_act3_swap_and_quote()
     )
-    return _choreography_from_steps(snapshot, steps)
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep02_clip1_unit_rates(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(
-        snapshot, _ep02_act1_manage_materials() + _ep02_act2_estimate_cost()
-    )
+    target = resolve_scenario_target_sec("pro_ep02_clip1_unit_rates", 240.0, config)
+    steps = _ep02_act1_manage_materials() + _ep02_act2_estimate_cost()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep02_clip2_margin_swap(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(snapshot, _ep02_act3_swap_and_quote(include_load=True))
+    target = resolve_scenario_target_sec("pro_ep02_clip2_margin_swap", 240.0, config)
+    steps = _ep02_act3_swap_and_quote(include_load=True)
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 # ---------------------------------------------------------------------------
@@ -944,29 +1226,29 @@ def build_ep03_plan_tags_schedules(
     config: DemoReplayConfig | None = None,
 ) -> DemoChoreography:
     """Episode 3: Architectural Schedules & Live 2D Plan Tags walkthrough."""
-    _ = config
+    target = resolve_scenario_target_sec("pro_ep03_plan_tags_schedules", 420.0, config)
     steps = (
         _ep03_act1_schedule_tabs()
         + _ep03_act2_plan_tags()
         + _ep03_act3_duplicate_and_sync()
     )
-    return _choreography_from_steps(snapshot, steps)
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep03_clip1_schedule_tabs(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(
-        snapshot, _ep03_act1_schedule_tabs() + _ep03_act2_plan_tags()
-    )
+    target = resolve_scenario_target_sec("pro_ep03_clip1_schedule_tabs", 240.0, config)
+    steps = _ep03_act1_schedule_tabs() + _ep03_act2_plan_tags()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep03_clip2_live_sync(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(snapshot, _ep03_act3_duplicate_and_sync(include_load=True))
+    target = resolve_scenario_target_sec("pro_ep03_clip2_live_sync", 180.0, config)
+    steps = _ep03_act3_duplicate_and_sync(include_load=True)
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 # ---------------------------------------------------------------------------
@@ -1188,30 +1470,29 @@ def build_ep04_bid_exports(
     config: DemoReplayConfig | None = None,
 ) -> DemoChoreography:
     """Episode 4: Permit PDFs, DXF CAD Viewer & Multi-Tab Excel Bid Exports."""
-    _ = config
+    target = resolve_scenario_target_sec("pro_ep04_bid_exports", 480.0, config)
     steps = (
         _ep04_act1_pdf_and_print()
         + _ep04_act2_dxf_export_and_viewer()
         + _ep04_act3_excel_export()
     )
-    return _choreography_from_steps(snapshot, steps)
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep04_clip1_pdf_sheets(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(snapshot, _ep04_act1_pdf_and_print())
+    target = resolve_scenario_target_sec("pro_ep04_clip1_pdf_sheets", 240.0, config)
+    steps = _ep04_act1_pdf_and_print()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def build_ep04_clip2_dxf_excel(
     snapshot: DemoProjectSnapshot, config: DemoReplayConfig | None = None
 ) -> DemoChoreography:
-    _ = config
-    return _choreography_from_steps(
-        snapshot,
-        _ep04_act2_dxf_export_and_viewer(include_load=True) + _ep04_act3_excel_export(),
-    )
+    target = resolve_scenario_target_sec("pro_ep04_clip2_dxf_excel", 240.0, config)
+    steps = _ep04_act2_dxf_export_and_viewer(include_load=True) + _ep04_act3_excel_export()
+    return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
 def _register_builtin_scenarios() -> None:
@@ -1222,10 +1503,11 @@ def _register_builtin_scenarios() -> None:
             category="pro_walkthrough",
             description=(
                 "Split 2D/3D orbit, 2x6 16\" O.C. wall assemblies, trade takeoff, "
-                "lumber optimization, and live window-resize recalculation."
+                "lumber optimization, live window-resize recalc, and TXT/CSV preview."
             ),
             plan_rel_path="examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
             requires_pro=True,
+            default_target_sec=540.0,
             builder=build_ep01_framing_takeoff,
         )
     )
@@ -1234,39 +1516,40 @@ def _register_builtin_scenarios() -> None:
             scenario_id="pro_ep01_clip1_assemblies",
             title="Ep 1 Clip 1: Split 2D/3D & Wall Assemblies",
             category="pro_walkthrough",
-            description="Sub-clip: Split 2D/3D view and exterior orbit overview.",
+            description="Sub-clip: Split 2D/3D orbit and 2x6 16\" O.C. wall assemblies.",
             plan_rel_path="examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
             requires_pro=True,
             parent_scenario_id="pro_ep01_framing_takeoff",
-            clip_label="Clip 1: Split 2D/3D",
+            clip_label="Clip 1: Split 2D/3D & Assemblies",
+            default_target_sec=135.0,
             builder=build_ep01_clip1_assemblies,
         )
     )
     register_scenario(
         DemoScenario(
             scenario_id="pro_ep01_clip2_lumber_opt",
-            title="Ep 1 Clip 2: Assemblies & Lumber Optimization",
+            title="Ep 1 Clip 2: Trade Takeoff & Lumber Optimization",
             category="pro_walkthrough",
-            description=(
-                "Sub-clip: 2x6 16\" O.C. assembly, trade takeoff, and cut-list optimization."
-            ),
+            description="Sub-clip: Trade breakdown, assumptions, and stock-length optimization.",
             plan_rel_path="examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
             requires_pro=True,
             parent_scenario_id="pro_ep01_framing_takeoff",
-            clip_label="Clip 2: Lumber Opt",
+            clip_label="Clip 2: Takeoff & Lumber Opt",
+            default_target_sec=255.0,
             builder=build_ep01_clip2_lumber_opt,
         )
     )
     register_scenario(
         DemoScenario(
             scenario_id="pro_ep01_clip3_live_recalc",
-            title="Ep 1 Clip 3: Window Edit & Live Recalculation",
+            title="Ep 1 Clip 3: Window Edit, Recalc & TXT/CSV Export",
             category="pro_walkthrough",
-            description="Sub-clip: Widen rear living room window and refresh header/sheathing.",
+            description="Sub-clip: Widen rear window, refresh takeoff, and export TXT/CSV.",
             plan_rel_path="examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
             requires_pro=True,
             parent_scenario_id="pro_ep01_framing_takeoff",
-            clip_label="Clip 3: Live Recalc",
+            clip_label="Clip 3: Live Recalc & Export",
+            default_target_sec=150.0,
             builder=build_ep01_clip3_live_recalc,
         )
     )
@@ -1282,6 +1565,7 @@ def _register_builtin_scenarios() -> None:
             ),
             plan_rel_path="examples/bathroom_remodel/Remodel Bathroom.esk",
             requires_pro=True,
+            default_target_sec=480.0,
             builder=build_ep02_pricing_estimate,
         )
     )
@@ -1295,6 +1579,7 @@ def _register_builtin_scenarios() -> None:
             requires_pro=True,
             parent_scenario_id="pro_ep02_pricing_estimate",
             clip_label="Clip 1: Unit Rates",
+            default_target_sec=240.0,
             builder=build_ep02_clip1_unit_rates,
         )
     )
@@ -1308,6 +1593,7 @@ def _register_builtin_scenarios() -> None:
             requires_pro=True,
             parent_scenario_id="pro_ep02_pricing_estimate",
             clip_label="Clip 2: Quote & Swap",
+            default_target_sec=240.0,
             builder=build_ep02_clip2_margin_swap,
         )
     )
@@ -1323,6 +1609,7 @@ def _register_builtin_scenarios() -> None:
             ),
             plan_rel_path="examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk",
             requires_pro=True,
+            default_target_sec=420.0,
             builder=build_ep03_plan_tags_schedules,
         )
     )
@@ -1336,6 +1623,7 @@ def _register_builtin_scenarios() -> None:
             requires_pro=True,
             parent_scenario_id="pro_ep03_plan_tags_schedules",
             clip_label="Clip 1: Tags & Tabs",
+            default_target_sec=240.0,
             builder=build_ep03_clip1_schedule_tabs,
         )
     )
@@ -1349,6 +1637,7 @@ def _register_builtin_scenarios() -> None:
             requires_pro=True,
             parent_scenario_id="pro_ep03_plan_tags_schedules",
             clip_label="Clip 2: Live Sync",
+            default_target_sec=180.0,
             builder=build_ep03_clip2_live_sync,
         )
     )
@@ -1364,6 +1653,7 @@ def _register_builtin_scenarios() -> None:
             ),
             plan_rel_path="examples/demo_houses/simple_two_story_colonial.esk",
             requires_pro=True,
+            default_target_sec=480.0,
             builder=build_ep04_bid_exports,
         )
     )
@@ -1377,6 +1667,7 @@ def _register_builtin_scenarios() -> None:
             requires_pro=True,
             parent_scenario_id="pro_ep04_bid_exports",
             clip_label="Clip 1: PDF Sheets",
+            default_target_sec=240.0,
             builder=build_ep04_clip1_pdf_sheets,
         )
     )
@@ -1390,6 +1681,7 @@ def _register_builtin_scenarios() -> None:
             requires_pro=True,
             parent_scenario_id="pro_ep04_bid_exports",
             clip_label="Clip 2: DXF & Excel",
+            default_target_sec=240.0,
             builder=build_ep04_clip2_dxf_excel,
         )
     )

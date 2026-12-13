@@ -1166,3 +1166,171 @@ def test_graceful_fallback_when_estisketch_pro_absent_or_unlicensed(
         assert win_licensed._cue_label.get_text() == "Cue: VO: Step 1"
     finally:
         win_licensed.destroy()
+
+
+def test_episode1_script_pacing_and_per_episode_target_scaling() -> None:
+    """Episode 1 matches the 9:00 6-segment script and rescales cleanly per episode."""
+    from estisketch_demo_studio import scenarios
+
+    ep1 = scenarios.get_scenario("pro_ep01_framing_takeoff")
+    ep2 = scenarios.get_scenario("pro_ep02_pricing_estimate")
+    assert ep1.default_target_sec == pytest.approx(540.0)
+    assert ep1.builder is not None
+    assert ep2.builder is not None
+
+    snap1 = replay.load_demo_snapshot(replay.resolve_demo_plan_path(ep1.plan_rel_path))
+    snap2 = replay.load_demo_snapshot(replay.resolve_demo_plan_path(ep2.plan_rel_path))
+
+    choreo_9m = ep1.builder(snap1, replay.DemoReplayConfig())
+    assert choreo_9m.total_duration == pytest.approx(540.0, abs=0.2)
+    recs_9m = replay.compute_planned_timing_records(choreo_9m, speed=1.0)
+    assert len(recs_9m) == 6
+    expected_bounds = [
+        (0.0, 45.0),
+        (45.0, 135.0),
+        (135.0, 270.0),
+        (270.0, 390.0),
+        (390.0, 495.0),
+        (495.0, 540.0),
+    ]
+    for rec, (exp_start, exp_end) in zip(recs_9m, expected_bounds):
+        assert rec.start_sec == pytest.approx(exp_start, abs=0.5)
+        assert rec.end_sec == pytest.approx(exp_end, abs=0.5)
+
+    # Independent per-episode target durations scale each episode cleanly
+    per_ep_cfg = replay.DemoReplayConfig(
+        episode_target_durations={
+            "pro_ep01_framing_takeoff": 270.0,
+            "pro_ep02_pricing_estimate": 180.0,
+        }
+    )
+    choreo_half = ep1.builder(snap1, per_ep_cfg)
+    assert choreo_half.total_duration == pytest.approx(270.0, abs=0.2)
+    recs_half = replay.compute_planned_timing_records(choreo_half, speed=1.0)
+    assert [round(r.start_sec, 1) for r in recs_half] == [0.0, 22.5, 67.5, 135.0, 195.0, 247.5]
+    assert recs_half[-1].end_sec == pytest.approx(270.0, abs=0.2)
+    for st in choreo_half.steps:
+        if st.kind in scenarios._FIXED_STEP_KINDS:
+            assert st.duration <= 1.25
+
+    choreo_ep2 = ep2.builder(snap2, per_ep_cfg)
+    assert choreo_ep2.total_duration == pytest.approx(180.0, abs=0.2)
+
+    # Explicit scenario_target_sec overrides per-episode map and handles short targets cleanly
+    short_cfg = replay.DemoReplayConfig(
+        scenario_target_sec=20.0,
+        episode_target_durations={"pro_ep01_framing_takeoff": 270.0},
+    )
+    choreo_short = ep1.builder(snap1, short_cfg)
+    assert choreo_short.total_duration == pytest.approx(20.0, abs=0.2)
+    assert scenarios.validate_scenario_steps(choreo_short) == []
+
+
+def test_studio_window_per_episode_target_length_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Studio UI persists independent target lengths per episode and updates idle clock."""
+    from estisketch_demo_studio import pro_helpers, studio_window
+
+    monkeypatch.setattr(
+        studio_window,
+        "discover_demo_plans",
+        lambda: [("[QA] Farmhouse", FARMHOUSE_ESK)],
+    )
+
+    # Unavailable -> target length controls disabled
+    monkeypatch.setattr(
+        studio_window,
+        "detect_pro_availability",
+        lambda **_kw: pro_helpers.ProAvailability(
+            installed=True,
+            licensed=False,
+            available=False,
+            reason="License required",
+        ),
+    )
+    app, _canvas = _make_full_headless_app()
+    win_locked = studio_window.DemoStudioWindow(app)
+    try:
+        assert win_locked._pro_target_min_spin.get_sensitive() is False
+        assert win_locked._pro_target_sec_spin.get_sensitive() is False
+        assert win_locked._pro_target_reset_btn.get_sensitive() is False
+    finally:
+        win_locked.destroy()
+
+    # Available -> controls enabled, per-episode values independent, Reset restores default
+    monkeypatch.setattr(
+        studio_window,
+        "detect_pro_availability",
+        lambda **_kw: pro_helpers.ProAvailability(
+            installed=True,
+            licensed=True,
+            available=True,
+            reason="EstiSketch Pro ready",
+        ),
+    )
+    win = studio_window.DemoStudioWindow(app)
+    try:
+        # Initially Ep 1 selected at 9:00 (540s)
+        assert win._pro_scenario_dropdown.get_selected() == 0
+        assert int(win._pro_target_min_spin.get_value()) == 9
+        assert int(win._pro_target_sec_spin.get_value()) == 0
+        assert win.get_episode_target_seconds("pro_ep01_framing_takeoff") == pytest.approx(540.0)
+
+        # Edit Ep 1 to 6m 30s (390s)
+        win._pro_target_min_spin.set_value(6)
+        win._pro_target_sec_spin.set_value(30)
+        assert win.get_episode_target_seconds("pro_ep01_framing_takeoff") == pytest.approx(390.0)
+
+        # Switch to Ep 2 -> keeps its own 8:00 (480s) default
+        win._pro_scenario_dropdown.set_selected(1)
+        assert int(win._pro_target_min_spin.get_value()) == 8
+        assert int(win._pro_target_sec_spin.get_value()) == 0
+        assert win.get_episode_target_seconds("pro_ep02_pricing_estimate") == pytest.approx(480.0)
+
+        # Switch back to Ep 1 -> remembers 6m 30s
+        win._pro_scenario_dropdown.set_selected(0)
+        assert int(win._pro_target_min_spin.get_value()) == 6
+        assert int(win._pro_target_sec_spin.get_value()) == 30
+
+        # Activate Ep 1 and verify _current_config() & idle clock reflect 06:30.0
+        assert win._activate_pro_scenario(win._pro_scenarios[0]) is True
+        cfg = win._current_config()
+        assert cfg.scenario_target_sec == pytest.approx(390.0)
+        assert cfg.episode_target_durations["pro_ep01_framing_takeoff"] == pytest.approx(390.0)
+        assert win._clock_label.get_text() == "00:00.0 / 06:30.0"
+
+        # Reset restores 9:00 (540s)
+        win._on_pro_target_reset_clicked(win._pro_target_reset_btn)
+        assert win.get_episode_target_seconds("pro_ep01_framing_takeoff") == pytest.approx(540.0)
+        assert int(win._pro_target_min_spin.get_value()) == 9
+        assert int(win._pro_target_sec_spin.get_value()) == 0
+        assert win._clock_label.get_text() == "00:00.0 / 09:00.0"
+    finally:
+        win.destroy()
+
+
+def test_ep01_takeoff_txt_csv_export(tmp_path: Path) -> None:
+    """Episode 1 takeoff_txt_csv export produces non-empty TXT and CSV files."""
+    pytest.importorskip("estisketch_pro")
+    app, _canvas = _make_full_headless_app()
+    ctrl = replay.DemoReplayController(
+        app,
+        scenario_id="pro_ep01_framing_takeoff",
+        export_output_dir=tmp_path,
+    )
+    ctrl._prepare_workspace()
+    ctrl._load_plan_into_canvas()
+    export_steps = [
+        s
+        for s in ctrl.choreography.steps
+        if s.kind == "pro_export_file" and s.payload.get("format") == "takeoff_txt_csv"
+    ]
+    assert len(export_steps) == 1
+    ctrl._begin_step(export_steps[0])
+    ctrl._end_step(export_steps[0])
+    written = ctrl._exported_files.get("takeoff_txt_csv", [])
+    assert len(written) == 2
+    assert all(p.is_file() and p.stat().st_size > 0 for p in written)
+    assert {p.suffix for p in written} == {".txt", ".csv"}
+    ctrl._cleanup_ui_hooks()
