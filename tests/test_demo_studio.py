@@ -1020,13 +1020,17 @@ def test_headless_walkthrough_mutations_and_cues() -> None:
     assert cues_seen[-1] == beat_step.payload["cue_label"]
     ctrl1._cleanup_ui_hooks()
 
-    # Episode 2: bathroom finish & fixture swap
+    # Episode 2: bathroom finish (Herringbone) & fixture swap
     app2, canvas2 = _make_full_headless_app()
     ctrl2 = replay.DemoReplayController(app2, scenario_id="pro_ep02_pricing_estimate")
     ctrl2._prepare_workspace()
     ctrl2._load_plan_into_canvas()
     orig_pat = canvas2.rooms[0].floor_pattern
-    ctrl2._apply_canvas_mutation("swap_bathroom_finish_and_fixture", {})
+    ctrl2._apply_canvas_mutation(
+        "swap_bathroom_finish_and_fixture",
+        {"floor_pattern": "herringbone"},
+    )
+    assert canvas2.rooms[0].floor_pattern == "herringbone"
     assert canvas2.rooms[0].floor_pattern != orig_pat
     ctrl2._cleanup_ui_hooks()
 
@@ -1044,8 +1048,10 @@ def test_headless_walkthrough_mutations_and_cues() -> None:
 
 
 def test_ep04_pro_dxf_and_excel_exports(tmp_path: Path) -> None:
-    """Episode 4 DXF & multi-tab Excel exports run cleanly when estisketch_pro is installed."""
+    """Episode 4 DXF, multi-tab Excel exports & xlsx_preview run cleanly with estisketch_pro."""
     pytest.importorskip("estisketch_pro")
+    from estisketch_demo_studio import pro_helpers
+
     app4, _canvas4 = _make_full_headless_app()
     ctrl4 = replay.DemoReplayController(
         app4,
@@ -1062,7 +1068,69 @@ def test_ep04_pro_dxf_and_excel_exports(tmp_path: Path) -> None:
     xlsx_files = ctrl4._exported_files.get("xlsx", [])
     assert dxf_files and dxf_files[0].is_file()
     assert len(xlsx_files) == 2 and all(p.is_file() for p in xlsx_files)
+
+    win = pro_helpers.open_pro_dialog(
+        "xlsx_preview",
+        parent=None,
+        canvas=ctrl4.canvas,
+        config=ctrl4.canvas.config,
+        xlsx_paths=xlsx_files,
+    )
+    assert win is not None
+    try:
+        assert pro_helpers.switch_tab(win, "Cost Breakdown") is True
+        assert pro_helpers.switch_tab(win, "Door Schedule") is True
+    finally:
+        assert pro_helpers.close_dialog_cleanly(win) is True
     ctrl4._cleanup_ui_hooks()
+
+
+def test_ep02_and_ep03_pro_exports_and_plan_tags(tmp_path: Path) -> None:
+    """Episode 2 Client Quote PDF/CSV, Episode 3 Schedules CSV/PDF & Plan Tags run cleanly."""
+    pytest.importorskip("estisketch_pro")
+
+    app2, _canvas2 = _make_full_headless_app()
+    ctrl2 = replay.DemoReplayController(
+        app2,
+        scenario_id="pro_ep02_pricing_estimate",
+        export_output_dir=tmp_path / "ep2",
+    )
+    ctrl2._prepare_workspace()
+    ctrl2._load_plan_into_canvas()
+    for step in ctrl2.choreography.steps:
+        if step.kind == "pro_export_file":
+            ctrl2._begin_step(step)
+            ctrl2._end_step(step)
+    q_files = ctrl2._exported_files.get("cost_quote_csv_pdf", [])
+    assert len(q_files) == 2
+    assert all(p.is_file() and p.stat().st_size > 0 for p in q_files)
+    assert {p.suffix for p in q_files} == {".csv", ".pdf"}
+    ctrl2._cleanup_ui_hooks()
+
+    app3, canvas3 = _make_full_headless_app()
+    ctrl3 = replay.DemoReplayController(
+        app3,
+        scenario_id="pro_ep03_plan_tags_schedules",
+        export_output_dir=tmp_path / "ep3",
+    )
+    ctrl3._prepare_workspace()
+    ctrl3._load_plan_into_canvas()
+    tag_steps = [s for s in ctrl3.choreography.steps if s.kind == "pro_sync_plan_tags"]
+    assert [bool(s.payload.get("enabled", True)) for s in tag_steps] == [False, True]
+    ctrl3._begin_step(tag_steps[1])
+    tag_prefix = "estisketch_pro:schedule_tag:"
+    assert any(getattr(t, "custom_name", "").startswith(tag_prefix) for t in canvas3.texts)
+    ctrl3._begin_step(tag_steps[0])
+    assert not any(getattr(t, "custom_name", "").startswith(tag_prefix) for t in canvas3.texts)
+    for step in ctrl3.choreography.steps:
+        if step.kind == "pro_export_file":
+            ctrl3._begin_step(step)
+            ctrl3._end_step(step)
+    s_files = ctrl3._exported_files.get("schedules_csv_pdf", [])
+    assert len(s_files) == 2
+    assert all(p.is_file() and p.stat().st_size > 0 for p in s_files)
+    assert {p.suffix for p in s_files} == {".csv", ".pdf"}
+    ctrl3._cleanup_ui_hooks()
 
 
 def test_graceful_fallback_when_estisketch_pro_absent_or_unlicensed(
@@ -1123,6 +1191,15 @@ def test_graceful_fallback_when_estisketch_pro_absent_or_unlicensed(
         )
     )
     assert ctrl._exported_files == {}
+    ctrl._begin_step(
+        replay.DemoStep(
+            act=1,
+            phase="Missing Pro Tags",
+            kind="pro_sync_plan_tags",
+            duration=0.4,
+            payload={"enabled": True},
+        )
+    )
     ctrl._cleanup_ui_hooks()
 
     # Installed but unlicensed -> frame visible with disabled controls and license notice
@@ -1166,6 +1243,50 @@ def test_graceful_fallback_when_estisketch_pro_absent_or_unlicensed(
         assert win_licensed._cue_label.get_text() == "Cue: VO: Step 1"
     finally:
         win_licensed.destroy()
+
+
+def test_all_four_episodes_match_script_timestamps() -> None:
+    """All 4 Pro episodes match their exact script segment counts and timestamps."""
+    from estisketch_demo_studio import scenarios
+
+    expected_schedules = {
+        "pro_ep01_framing_takeoff": (
+            540.0,
+            [
+                (0.0, 45.0),
+                (45.0, 135.0),
+                (135.0, 270.0),
+                (270.0, 390.0),
+                (390.0, 495.0),
+                (495.0, 540.0),
+            ],
+        ),
+        "pro_ep02_pricing_estimate": (
+            450.0,
+            [(0.0, 45.0), (45.0, 165.0), (165.0, 300.0), (300.0, 405.0), (405.0, 450.0)],
+        ),
+        "pro_ep03_plan_tags_schedules": (
+            390.0,
+            [(0.0, 45.0), (45.0, 150.0), (150.0, 255.0), (255.0, 345.0), (345.0, 390.0)],
+        ),
+        "pro_ep04_bid_exports": (
+            450.0,
+            [(0.0, 45.0), (45.0, 165.0), (165.0, 285.0), (285.0, 405.0), (405.0, 450.0)],
+        ),
+    }
+
+    for sc_id, (exp_total, exp_bounds) in expected_schedules.items():
+        sc = scenarios.get_scenario(sc_id)
+        assert sc.default_target_sec == pytest.approx(exp_total)
+        assert sc.builder is not None
+        snap = replay.load_demo_snapshot(replay.resolve_demo_plan_path(sc.plan_rel_path))
+        choreo = sc.builder(snap, replay.DemoReplayConfig())
+        assert choreo.total_duration == pytest.approx(exp_total, abs=0.2)
+        recs = replay.compute_planned_timing_records(choreo, speed=1.0)
+        assert len(recs) == len(exp_bounds), f"{sc_id}: expected {len(exp_bounds)} phases"
+        for rec, (exp_start, exp_end) in zip(recs, exp_bounds):
+            assert rec.start_sec == pytest.approx(exp_start, abs=0.5)
+            assert rec.end_sec == pytest.approx(exp_end, abs=0.5)
 
 
 def test_episode1_script_pacing_and_per_episode_target_scaling() -> None:
@@ -1282,11 +1403,11 @@ def test_studio_window_per_episode_target_length_controls(
         win._pro_target_sec_spin.set_value(30)
         assert win.get_episode_target_seconds("pro_ep01_framing_takeoff") == pytest.approx(390.0)
 
-        # Switch to Ep 2 -> keeps its own 8:00 (480s) default
+        # Switch to Ep 2 -> keeps its own 7:30 (450s) default
         win._pro_scenario_dropdown.set_selected(1)
-        assert int(win._pro_target_min_spin.get_value()) == 8
-        assert int(win._pro_target_sec_spin.get_value()) == 0
-        assert win.get_episode_target_seconds("pro_ep02_pricing_estimate") == pytest.approx(480.0)
+        assert int(win._pro_target_min_spin.get_value()) == 7
+        assert int(win._pro_target_sec_spin.get_value()) == 30
+        assert win.get_episode_target_seconds("pro_ep02_pricing_estimate") == pytest.approx(450.0)
 
         # Switch back to Ep 1 -> remembers 6m 30s
         win._pro_scenario_dropdown.set_selected(0)

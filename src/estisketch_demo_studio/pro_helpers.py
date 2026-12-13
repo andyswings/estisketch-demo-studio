@@ -701,6 +701,147 @@ def wait_for_voiceover_beat(
     )
 
 
+def sync_canvas_plan_tags(
+    canvas: Any,
+    *,
+    enabled: bool = True,
+    include_room_tags: bool = True,
+) -> int:
+    """Sync or clear managed ``estisketch_pro`` plan tags (D1/W1/R1) on ``canvas``."""
+    if canvas is None:
+        return 0
+    try:
+        sched_pkg = importlib.import_module("estisketch_pro.Schedules")
+    except ImportError:
+        return 0
+    except Exception:
+        return 0
+
+    try:
+        if enabled:
+            build_fn = getattr(sched_pkg, "build_schedules", None)
+            sync_fn = getattr(sched_pkg, "sync_plan_tags_to_canvas", None)
+            if not callable(build_fn) or not callable(sync_fn):
+                return 0
+            report = build_fn(canvas)
+            return int(
+                sync_fn(
+                    canvas,
+                    report=report,
+                    include_room_tags=bool(include_room_tags),
+                    update_room_numbers=False,
+                )
+            )
+        clear_fn = getattr(sched_pkg, "clear_plan_tags_from_canvas", None)
+        if not callable(clear_fn):
+            return 0
+        return int(clear_fn(canvas, redraw=True))
+    except Exception:
+        return 0
+
+
+def open_xlsx_preview_dialog(
+    parent: Any,
+    xlsx_paths: Sequence[str | Path],
+) -> Any | None:
+    """Open a non-modal GTK4 multi-tab preview window for exported ``.xlsx`` workbooks."""
+    gtk = _get_gtk()
+    if gtk is None:
+        return None
+    try:
+        openpyxl = importlib.import_module("openpyxl")
+    except ImportError:
+        return None
+
+    paths = [Path(p) for p in xlsx_paths if p and Path(p).is_file()]
+    if not paths:
+        return None
+
+    win = gtk.Window(title="Excel Workbook Preview (.xlsx)", transient_for=parent)
+    if hasattr(win, "set_modal"):
+        win.set_modal(False)
+    win.set_default_size(980, 620)
+
+    root = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=8)
+    root.set_margin_start(10)
+    root.set_margin_end(10)
+    root.set_margin_top(10)
+    root.set_margin_bottom(10)
+    win.set_child(root)
+
+    nb = gtk.Notebook()
+    nb.set_scrollable(True)
+    nb.set_hexpand(True)
+    nb.set_vexpand(True)
+    root.append(nb)
+
+    tab_count = 0
+    for wb_path in paths:
+        try:
+            wb = openpyxl.load_workbook(str(wb_path), data_only=False)
+        except Exception:
+            continue
+        try:
+            for sheet_name in list(getattr(wb, "sheetnames", ()) or ()):
+                ws = wb[sheet_name]
+                lines = [f"Workbook: {wb_path.name}   |   Sheet: {sheet_name}", "=" * 88]
+                for row_idx, row_vals in enumerate(
+                    ws.iter_rows(min_row=1, max_row=120, values_only=True)
+                ):
+                    if not any(v is not None and str(v).strip() for v in row_vals):
+                        continue
+                    cols = [
+                        ("" if v is None else str(v)).replace("\n", " ")[:32]
+                        for v in row_vals[:12]
+                    ]
+                    while cols and not cols[-1]:
+                        cols.pop()
+                    if cols:
+                        lines.append(" | ".join(f"{c:<18}" for c in cols))
+                    if row_idx == 119:
+                        lines.append("... (preview truncated after 120 rows)")
+
+                tv = gtk.TextView()
+                tv.set_editable(False)
+                tv.set_cursor_visible(False)
+                tv.set_monospace(True)
+                tv.get_buffer().set_text("\n".join(lines))
+
+                sw = gtk.ScrolledWindow()
+                sw.set_hexpand(True)
+                sw.set_vexpand(True)
+                sw.set_child(tv)
+
+                nb.append_page(sw, gtk.Label(label=str(sheet_name)))
+                tab_count += 1
+        finally:
+            try:
+                wb.close()
+            except Exception:
+                pass
+
+    if tab_count == 0:
+        close_dialog_cleanly(win)
+        return None
+
+    bottom = gtk.Box(orientation=gtk.Orientation.HORIZONTAL, spacing=8)
+    names = ", ".join(p.name for p in paths)
+    summary = gtk.Label(
+        label=f"{names} ({tab_count} worksheet tab{'s' if tab_count != 1 else ''})",
+        xalign=0.0,
+    )
+    summary.set_hexpand(True)
+    bottom.append(summary)
+
+    close_btn = gtk.Button(label="Close")
+    close_btn.connect("clicked", lambda _b: win.close())
+    bottom.append(close_btn)
+    root.append(bottom)
+
+    win.present()
+    return win
+
+
 def open_pro_dialog(
     dialog_key: str,
     *,
@@ -709,6 +850,7 @@ def open_pro_dialog(
     config: Any,
     dxf_path: str | None = None,
     temp_price_book_path: Path | None = None,
+    xlsx_paths: Sequence[str | Path] | None = None,
 ) -> Any | None:
     """Lazily instantiate and present an ``estisketch_pro`` dialog non-modally."""
     key = str(dialog_key or "").strip().lower()
@@ -792,6 +934,8 @@ def open_pro_dialog(
                 report=rep,
                 dxf_path=dxf_path,
             )
+        elif key == "xlsx_preview":
+            return open_xlsx_preview_dialog(parent, xlsx_paths or ())
     except ImportError:
         return None
 
@@ -842,8 +986,30 @@ def run_pro_export(
             written.append(csv_path)
         return written
 
+    if kind == "cost_quote_csv_pdf":
+        cost_mod = importlib.import_module("estisketch_pro.Dialogs.estimate_cost")
+        pricing_pkg = importlib.import_module("estisketch_pro.Pricing")
+        c_ctrl = cost_mod.CostEstimateController(
+            canvas=canvas,
+            config=config,
+            user_price_book_path=temp_price_book_path,
+            auto_persist_user_prices=False,
+        )
+        csv_path = output_dir / f"{safe_stem}_client_quote.csv"
+        pdf_path = output_dir / f"{safe_stem}_client_quote.pdf"
+        pricing_pkg.export_cost_csv(c_ctrl.estimate, str(csv_path), view="client")
+        pricing_pkg.export_cost_pdf(c_ctrl.estimate, path=str(pdf_path), view="client")
+        return [csv_path, pdf_path]
+
     sched_pkg = importlib.import_module("estisketch_pro.Schedules")
     report = sched_pkg.build_schedules(canvas)
+
+    if kind == "schedules_csv_pdf":
+        csv_path = output_dir / f"{safe_stem}_schedules.csv"
+        pdf_path = output_dir / f"{safe_stem}_schedules.pdf"
+        sched_pkg.export_schedules_csv(report, str(csv_path))
+        sched_pkg.export_schedules_pdf(report, str(pdf_path))
+        return [csv_path, pdf_path]
 
     if kind == "dxf":
         out_path = output_dir / f"{safe_stem}.dxf"

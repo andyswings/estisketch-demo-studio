@@ -2887,6 +2887,16 @@ class DemoReplayController:
         wall, win, ratio = windows[best_idx]
         return (best_idx, wall, win, float(ratio))
 
+    @staticmethod
+    def _room_centroid(rm: Any) -> tuple[float, float] | None:
+        pts = list(getattr(rm, "points", None) or ())
+        if not pts:
+            return None
+        return (
+            sum(float(p[0]) for p in pts) / len(pts),
+            sum(float(p[1]) for p in pts) / len(pts),
+        )
+
     def _compute_camera_zoom_target(self, target_key: str) -> tuple[float, float, float]:
         cfg = self.canvas.config
         alloc_w = float(self.canvas.get_width() or getattr(cfg, "WINDOW_WIDTH", 1200))
@@ -2894,6 +2904,7 @@ class DemoReplayController:
         ppi = float(getattr(cfg, "PIXELS_PER_INCH", 2.0))
         focus_pt: tuple[float, float] | None = None
         target_zoom = 1.65
+        rooms = list(getattr(self.canvas, "rooms", []) or [])
 
         if target_key == "rear_living_window":
             if self._target_window_hint is not None:
@@ -2903,18 +2914,61 @@ class DemoReplayController:
                 if found is not None and found[1] is not None:
                     focus_pt = _opening_model_point(found[1], found[3])
                     self._target_window_hint = focus_pt
+        elif target_key in ("plan_left_pan", "plan_right_pan"):
+            min_x, min_y, max_x, max_y = compute_plan_bounds(self.snapshot)
+            span_x = max(120.0, max_x - min_x)
+            frac_x = 0.28 if target_key == "plan_left_pan" else 0.72
+            focus_pt = (min_x + frac_x * span_x, 0.5 * (min_y + max_y))
+            target_zoom = 1.35
         elif target_key == "bathroom_center":
-            rooms = list(getattr(self.canvas, "rooms", []) or [])
             bath = next(
                 (rm for rm in rooms if getattr(rm, "room_type", "") == "bathroom"),
                 rooms[0] if rooms else None,
             )
-            if bath is not None and getattr(bath, "points", None):
-                pts = bath.points
-                focus_pt = (
-                    sum(float(p[0]) for p in pts) / len(pts),
-                    sum(float(p[1]) for p in pts) / len(pts),
-                )
+            focus_pt = self._room_centroid(bath)
+        elif target_key == "kitchen_zone":
+            kitchen = next(
+                (
+                    rm
+                    for rm in rooms
+                    if "kitchen" in (getattr(rm, "name", "") or "").lower()
+                    or "kitchen" in (getattr(rm, "room_type", "") or "").lower()
+                ),
+                rooms[0] if rooms else None,
+            )
+            focus_pt = self._room_centroid(kitchen)
+            target_zoom = 1.75
+        elif target_key == "master_bath_zone":
+            mbath = next(
+                (
+                    rm
+                    for rm in rooms
+                    if any(
+                        tok in (getattr(rm, "name", "") or "").lower()
+                        for tok in ("full bath", "master", "primary bath")
+                    )
+                ),
+                next(
+                    (rm for rm in rooms if getattr(rm, "room_type", "") == "bathroom"),
+                    rooms[0] if rooms else None,
+                ),
+            )
+            focus_pt = self._room_centroid(mbath)
+            target_zoom = 1.85
+        elif target_key == "bedroom_zone":
+            bed = next(
+                (
+                    rm
+                    for rm in rooms
+                    if any(
+                        tok in (getattr(rm, "name", "") or "").lower()
+                        for tok in ("bedroom", "primary")
+                    )
+                ),
+                rooms[0] if rooms else None,
+            )
+            focus_pt = self._room_centroid(bed)
+            target_zoom = 1.70
         elif target_key == "labeled_opening":
             windows = list(getattr(self.canvas, "windows", []) or [])
             if windows and windows[0][0] is not None:
@@ -2969,13 +3023,16 @@ class DemoReplayController:
             if bath is not None:
                 bath.floor_type = "tile"
                 cur_pat = getattr(bath, "floor_pattern", "tile_12") or "tile_12"
-                bath.floor_pattern = "tile_24" if cur_pat == "tile_hex" else "tile_hex"
-                if getattr(bath, "points", None):
-                    pts = bath.points
-                    self._emit_motion_at((
-                        sum(float(p[0]) for p in pts) / len(pts),
-                        sum(float(p[1]) for p in pts) / len(pts),
-                    ))
+                req_pat = str(payload.get("floor_pattern", "") or "").strip()
+                if req_pat:
+                    bath.floor_pattern = "tile_hex" if cur_pat == req_pat else req_pat
+                else:
+                    bath.floor_pattern = (
+                        "tile_hex" if cur_pat == "herringbone" else "herringbone"
+                    )
+                center = self._room_centroid(bath)
+                if center is not None:
+                    self._emit_motion_at(center)
             fixtures = list(getattr(self.canvas, "fixtures", []) or [])
             vanity = next(
                 (
@@ -3457,6 +3514,23 @@ class DemoReplayController:
                 hint = _apply_fixture_stage(payload["fixture"], live_fx, stage)
         self._refresh_properties_and_canvas(hint)
 
+    def _set_properties_dock_visible(self, visible: bool) -> None:
+        dock = getattr(self.app, "properties_dock", None)
+        if dock is None:
+            return
+        stack = getattr(dock, "stack", None)
+        if stack is not None and hasattr(stack, "set_visible"):
+            try:
+                stack.set_visible(bool(visible))
+            except Exception:
+                pass
+        toggle_fn = getattr(self.app, "on_sidebar_toggled", None)
+        if callable(toggle_fn):
+            try:
+                toggle_fn(dock, bool(visible))
+            except Exception:
+                pass
+
     def _begin_step(self, step: DemoStep) -> None:
         kind = step.kind
         payload = step.payload
@@ -3478,8 +3552,29 @@ class DemoReplayController:
             self._set_cue_label(str(payload.get("cue_label", step.phase)))
         elif kind == "load_plan":
             self._load_plan_into_canvas()
+            if "show_properties" in payload:
+                self._set_properties_dock_visible(bool(payload["show_properties"]))
         elif kind == "set_view_mode":
             self._apply_view_mode(str(payload.get("mode", "2d")))
+        elif kind == "pro_sync_plan_tags":
+            from . import pro_helpers
+
+            enabled = bool(payload.get("enabled", True))
+            include_room = bool(payload.get("include_room_tags", True))
+            count = pro_helpers.sync_canvas_plan_tags(
+                self.canvas,
+                enabled=enabled,
+                include_room_tags=include_room,
+            )
+            if hasattr(self.canvas, "queue_draw"):
+                self.canvas.queue_draw()
+            if hasattr(self.canvas, "update_hint"):
+                msg = (
+                    f"Plan tags enabled on canvas ({count} tag{'s' if count != 1 else ''})"
+                    if enabled
+                    else "Plan tags cleared from 2D canvas"
+                )
+                self.canvas.update_hint(msg)
         elif kind == "camera_zoom_to":
             tz, tox, toy = self._compute_camera_zoom_target(str(payload.get("target", "fit_all")))
             self._camera_anim = {
@@ -3500,6 +3595,9 @@ class DemoReplayController:
             dxf_path = None
             if payload.get("use_exported_dxf") and self._exported_files.get("dxf"):
                 dxf_path = str(self._exported_files["dxf"][-1])
+            xlsx_paths = None
+            if dkey == "xlsx_preview" or payload.get("use_exported_xlsx"):
+                xlsx_paths = list(self._exported_files.get("xlsx") or ())
             self._ensure_temp_work_dir()
             win = pro_helpers.open_pro_dialog(
                 dkey,
@@ -3508,6 +3606,7 @@ class DemoReplayController:
                 config=getattr(self.canvas, "config", None),
                 dxf_path=dxf_path,
                 temp_price_book_path=self._temp_price_book_path,
+                xlsx_paths=xlsx_paths,
             )
             if win is not None:
                 self._open_pro_dialogs[dkey] = win
@@ -3723,31 +3822,6 @@ class DemoReplayController:
             self._emit_motion_at((sx + (ex - sx) * eu, sy + (ey - sy) * eu))
             return True
 
-        if kind == "camera_zoom_to" and self._camera_anim:
-            sz = self._camera_anim["start_zoom"]
-            sox = self._camera_anim["start_ox"]
-            soy = self._camera_anim["start_oy"]
-            tz = self._camera_anim["target_zoom"]
-            tox = self._camera_anim["target_ox"]
-            toy = self._camera_anim["target_oy"]
-            self.canvas.zoom = sz + (tz - sz) * eu
-            self.canvas.offset_x = sox + (tox - sox) * eu
-            self.canvas.offset_y = soy + (toy - soy) * eu
-            if hasattr(self.canvas, "queue_draw"):
-                self.canvas.queue_draw()
-            return True
-
-        if kind == "pro_interact_dialog":
-            actions = payload.get("actions", [])
-            if actions and u >= 0.05:
-                prog = min(1.0, (u - 0.05) / 0.85)
-                target_count = min(len(actions), int(prog * len(actions)) + 1)
-                dkey = str(payload.get("dialog", ""))
-                while self._pro_action_idx < target_count:
-                    self._run_pro_dialog_action(dkey, actions[self._pro_action_idx])
-                    self._pro_action_idx += 1
-            return True
-
         if kind in ("place_opening", "place_fixture", "mark_roof_edge"):
             if kind == "mark_roof_edge":
                 entry = self._wall_map.get(str(payload["wall_id"]))
@@ -3819,31 +3893,6 @@ class DemoReplayController:
                 self.viewport_3d.demo_set_auto_hide_roofs(False)
                 self.viewport_3d.demo_set_time_of_day(float(payload.get("time_of_day", 13.5)))
                 self._orbit_applied["configured"] = 1.0
-            return True
-
-        if kind == "camera_zoom_to" and self._camera_anim:
-            sz = self._camera_anim["start_zoom"]
-            sox = self._camera_anim["start_ox"]
-            soy = self._camera_anim["start_oy"]
-            tz = self._camera_anim["target_zoom"]
-            tox = self._camera_anim["target_ox"]
-            toy = self._camera_anim["target_oy"]
-            self.canvas.zoom = sz + (tz - sz) * eu
-            self.canvas.offset_x = sox + (tox - sox) * eu
-            self.canvas.offset_y = soy + (toy - soy) * eu
-            if hasattr(self.canvas, "queue_draw"):
-                self.canvas.queue_draw()
-            return True
-
-        if kind == "pro_interact_dialog":
-            actions = payload.get("actions", [])
-            if actions and u >= 0.05:
-                prog = min(1.0, (u - 0.05) / 0.85)
-                target_count = min(len(actions), int(prog * len(actions)) + 1)
-                dkey = str(payload.get("dialog", ""))
-                while self._pro_action_idx < target_count:
-                    self._run_pro_dialog_action(dkey, actions[self._pro_action_idx])
-                    self._pro_action_idx += 1
             return True
 
         if kind in ("orbit_3d", "dollhouse_slice_3d", "hero_hold"):
