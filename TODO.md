@@ -1,6 +1,6 @@
 # EstiSketch Demo Studio — TODO / Backlog
 
-> This is a standalone Studio product intended to be used to create high quality video walkthroughs of EstiSketch models. Unsure if this should be distributed as a free product or as a commercial add on product.
+> This is a standalone Studio product intended to be used to create high quality video walkthroughs of EstiSketch models and as a learning/training tool for EstiSketch / EstiSketch Pro. Unsure if this should be distributed as a free product or as a commercial add on product.
 
 ## High Priority Features
 
