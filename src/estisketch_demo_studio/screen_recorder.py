@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+import threading
 import time
 from typing import Any, Callable, Protocol
 
@@ -36,6 +37,8 @@ QUALITY_PRESETS: tuple[tuple[str, str], ...] = (
 
 _KNOWN_VIDEO_SUFFIXES = {".mp4", ".webm", ".mkv", ".mov", ".avi"}
 _MAX_CATCHUP_FRAMES_PER_TICK = 4
+MIN_CAPTURE_GAP_MS = 12
+MAX_UNCHANGED_REUSE_SEC = 0.25
 
 
 def make_even_dimension(value: int) -> int:
@@ -79,7 +82,7 @@ def pack_rgba_rows(
     if len(raw) < needed:
         raise ValueError(f"Expected at least {needed} bytes for {w}x{h}, got {len(raw)}.")
     if s == row_bytes and len(raw) == needed:
-        return bytes(raw)
+        return raw if isinstance(raw, bytes) else bytes(raw)
     mv = memoryview(raw)
     out = bytearray(row_bytes * h)
     for y in range(h):
@@ -163,14 +166,58 @@ class FrameCaptureSource(Protocol):
         """Release any renderer or display resources held by the capture source."""
 
 
+class _LazyPackedFrame:
+    """Defer ``GLib.Bytes`` copy and row-stride packing to the writer thread."""
+
+    def __init__(self, gbytes: Any, width: int, height: int, stride: int) -> None:
+        self._gbytes: Any = gbytes
+        self._width = int(width)
+        self._height = int(height)
+        self._stride = int(stride)
+        self._packed: bytes | None = None
+        self._lock = threading.Lock()
+
+    def __call__(self) -> bytes:
+        with self._lock:
+            if self._packed is None:
+                raw = self._gbytes.get_data() if self._gbytes is not None else None
+                if raw is None:
+                    raise RuntimeError("Downloaded texture buffer is empty.")
+                self._packed = pack_rgba_rows(raw, self._width, self._height, self._stride)
+                self._gbytes = None
+            return self._packed
+
+
 class GtkWindowFrameCapture:
     """Captures the full EstiSketch ``Gtk.ApplicationWindow`` contents via GTK4."""
 
-    def __init__(self, app_or_window: Any) -> None:
+    def __init__(self, app_or_window: Any, *, pixel_format: str = "bgra") -> None:
         self._source = app_or_window
+        self.pixel_format: str = "bgra" if pixel_format == "bgra" else "rgba"
         self._target_widget: Any = None
         self._paintable: Any = None
+        self._paintable_sig_ids: list[int] = []
+        self._dirty: bool = True
         self._fallback_renderer: Any = None
+        self._gi_mods: tuple[Any, Any, Any, Any] | None = None
+        self._bg_color: Any = None
+
+    @property
+    def is_dirty(self) -> bool:
+        """Whether the target window has invalidated contents since the last capture."""
+        return self._dirty
+
+    def _on_invalidate(self, *_args: object) -> None:
+        self._dirty = True
+
+    def _disconnect_paintable_signals(self) -> None:
+        if self._paintable is not None and self._paintable_sig_ids:
+            for sig_id in self._paintable_sig_ids:
+                try:
+                    self._paintable.disconnect(sig_id)
+                except Exception:
+                    pass
+        self._paintable_sig_ids.clear()
 
     def _resolve_window_and_target(self) -> tuple[Any, Any]:
         win = getattr(self._source, "window", self._source)
@@ -187,9 +234,38 @@ class GtkWindowFrameCapture:
         if target is None:
             return None
         if self._paintable is None or self._target_widget is not target:
-            self._paintable = gtk_mod.WidgetPaintable.new(target)
+            self._disconnect_paintable_signals()
+            paintable = gtk_mod.WidgetPaintable.new(target)
+            if hasattr(paintable, "connect"):
+                self._paintable_sig_ids.append(
+                    int(paintable.connect("invalidate-contents", self._on_invalidate))
+                )
+                self._paintable_sig_ids.append(
+                    int(paintable.connect("invalidate-size", self._on_invalidate))
+                )
+            self._paintable = paintable
             self._target_widget = target
+            self._dirty = True
         return self._paintable
+
+    def _get_gi_mods(self) -> tuple[Any, Any, Any, Any]:
+        if self._gi_mods is None:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            gi.require_version("Gsk", "4.0")
+            gi.require_version("Graphene", "1.0")
+            from gi.repository import Gdk, Graphene, Gsk, Gtk  # noqa: E402
+
+            bg = Gdk.RGBA()
+            bg.red = 0.0
+            bg.green = 0.0
+            bg.blue = 0.0
+            bg.alpha = 1.0
+            self._bg_color = bg
+            self._gi_mods = (Gdk, Graphene, Gsk, Gtk)
+        return self._gi_mods
 
     def current_size(self) -> tuple[int, int]:
         """Return scaled even pixel dimensions of the main EstiSketch window."""
@@ -206,8 +282,7 @@ class GtkWindowFrameCapture:
         scale = max(1, int(get_scale())) if callable(get_scale) else 1
         return (make_even_dimension(raw_w * scale), make_even_dimension(raw_h * scale))
 
-    def capture_rgba(self, width: int, height: int) -> bytes | None:
-        """Render the full EstiSketch window content into a ``width x height`` RGBA8 frame."""
+    def _download_texture_bytes(self, width: int, height: int) -> tuple[Any, int] | None:
         win, target = self._resolve_window_and_target()
         if win is None or target is None:
             return None
@@ -217,15 +292,15 @@ class GtkWindowFrameCapture:
         if src_w <= 0 or src_h <= 0:
             return None
 
-        import gi
+        win_w = int(win.get_width()) if hasattr(win, "get_width") else src_w
+        win_h = int(win.get_height()) if hasattr(win, "get_height") else src_h
+        if win_w <= 0 or win_h <= 0:
+            win_w, win_h = src_w, src_h
 
-        gi.require_version("Gtk", "4.0")
-        gi.require_version("Gdk", "4.0")
-        gi.require_version("Gsk", "4.0")
-        gi.require_version("Graphene", "1.0")
-        from gi.repository import Gdk, Graphene, Gsk, Gtk  # noqa: E402
-
-        paintable = self._ensure_paintable(target, Gtk)
+        Gdk, Graphene, Gsk, Gtk = self._get_gi_mods()
+        # Snapshot the Gtk.Window itself so the theme background is painted,
+        # then crop to ``target`` (the content child) to avoid transparent-child blackouts.
+        paintable = self._ensure_paintable(win, Gtk)
         if paintable is None:
             return None
 
@@ -248,23 +323,31 @@ class GtkWindowFrameCapture:
                 self._fallback_renderer = fallback
             renderer = self._fallback_renderer
 
+        cx, cy, cw, ch = 0.0, 0.0, float(win_w), float(win_h)
+        if target is not win and hasattr(target, "compute_bounds"):
+            ok, bounds = target.compute_bounds(win)
+            if ok and float(bounds.get_width()) > 0.0 and float(bounds.get_height()) > 0.0:
+                cx = float(bounds.get_x())
+                cy = float(bounds.get_y())
+                cw = float(bounds.get_width())
+                ch = float(bounds.get_height())
+
         full_rect = Graphene.Rect().init(0.0, 0.0, float(width), float(height))
-        bg_color = Gdk.RGBA()
-        bg_color.red = 0.0
-        bg_color.green = 0.0
-        bg_color.blue = 0.0
-        bg_color.alpha = 1.0
-
         snap = Gtk.Snapshot.new()
-        snap.append_color(bg_color, full_rect)
+        snap.append_color(self._bg_color, full_rect)
 
-        fx, fy, fw, fh = compute_fit_rect(src_w, src_h, width, height)
+        fx, fy, fw, fh = compute_fit_rect(cw, ch, width, height)
         if fw > 0.0 and fh > 0.0:
+            clip_rect = Graphene.Rect().init(fx, fy, fw, fh)
+            snap.push_clip(clip_rect)
             snap.save()
             snap.translate(Graphene.Point().init(fx, fy))
-            snap.scale(fw / float(src_w), fh / float(src_h))
-            paintable.snapshot(snap, float(src_w), float(src_h))
+            snap.scale(fw / cw, fh / ch)
+            if cx != 0.0 or cy != 0.0:
+                snap.translate(Graphene.Point().init(-cx, -cy))
+            paintable.snapshot(snap, float(win_w), float(win_h))
             snap.restore()
+            snap.pop()
 
         node = snap.to_node()
         if node is None:
@@ -277,15 +360,32 @@ class GtkWindowFrameCapture:
             return None
 
         downloader = Gdk.TextureDownloader.new(texture)
-        downloader.set_format(Gdk.MemoryFormat.R8G8B8A8)
+        mem_fmt = (
+            Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED
+            if self.pixel_format == "bgra"
+            else Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED
+        )
+        downloader.set_format(mem_fmt)
         gbytes, stride = downloader.download_bytes()
-        raw = gbytes.get_data()
-        if raw is None:
+        self._dirty = False
+        return gbytes, int(stride)
+
+    def capture_lazy(self, width: int, height: int) -> Callable[[], bytes] | None:
+        """Render the window and return a deferred frame-packing callable."""
+        res = self._download_texture_bytes(width, height)
+        if res is None:
             return None
-        return pack_rgba_rows(raw, int(width), int(height), int(stride))
+        gbytes, stride = res
+        return _LazyPackedFrame(gbytes, int(width), int(height), stride)
+
+    def capture_rgba(self, width: int, height: int) -> bytes | None:
+        """Render the full EstiSketch window content into a ``width x height`` pixel buffer."""
+        lazy = self.capture_lazy(width, height)
+        return lazy() if lazy is not None else None
 
     def close(self) -> None:
         """Unrealize any fallback GSK renderer and drop cached references."""
+        self._disconnect_paintable_signals()
         if self._fallback_renderer is not None:
             try:
                 self._fallback_renderer.unrealize()
@@ -294,12 +394,14 @@ class GtkWindowFrameCapture:
             self._fallback_renderer = None
         self._paintable = None
         self._target_widget = None
+        self._gi_mods = None
+        self._bg_color = None
 
 
 def _default_schedule(interval_ms: int, callback: Callable[[], bool]) -> int:
     from gi.repository import GLib
 
-    return int(GLib.timeout_add(interval_ms, callback))
+    return int(GLib.timeout_add(interval_ms, callback, priority=GLib.PRIORITY_DEFAULT_IDLE))
 
 
 def _default_cancel(source_id: int) -> None:
@@ -344,14 +446,22 @@ class ScreenRecorderController:
         self._pause_started: float | None = None
         self._emitted_slots = 0
         self._frames_captured = 0
-        self._last_frame: bytes | None = None
+        self._last_capture_t = 0.0
+        self._last_frame: bytes | Callable[[], bytes] | None = None
         self._last_ui_emit = 0.0
         self._state = RecorderState()
+
+    supports_pause: bool = True
 
     @property
     def is_recording(self) -> bool:
         """Whether a recording session is currently active."""
         return self._recording
+
+    @property
+    def is_starting(self) -> bool:
+        """Whether a recording session is currently negotiating startup."""
+        return False
 
     def get_state(self) -> RecorderState:
         """Return the most recent observable ``RecorderState``."""
@@ -359,7 +469,12 @@ class ScreenRecorderController:
             return self._state
         return self._build_active_state(self._state.status_message)
 
-    def start(self, config: RecordingConfig) -> RecorderState:
+    def start(
+        self,
+        config: RecordingConfig,
+        *,
+        on_ready: Callable[[bool, str | None], None] | None = None,
+    ) -> RecorderState:
         """Resolve target size, spawn FFmpeg encoder, and begin paced capture."""
         if self._recording:
             raise RuntimeError("Recording is already in progress.")
@@ -378,6 +493,8 @@ class ScreenRecorderController:
             raise FFmpegEncodeError("FFmpeg is not installed or not on PATH.")
 
         out_path = normalize_output_extension(Path(config.output_path), config.codec)
+        pixel_format = getattr(self._capture, "pixel_format", "rgba")
+        tune = "zerolatency" if config.codec == "h264" else None
         enc_cfg = VideoEncodeConfig(
             output_path=out_path,
             width=width,
@@ -385,6 +502,8 @@ class ScreenRecorderController:
             fps=int(config.fps),
             codec=config.codec,
             quality=config.quality,
+            pixel_format=pixel_format,
+            tune=tune,
             ffmpeg_path=config.ffmpeg_path,
         )
         encoder = self._encoder_factory(enc_cfg)
@@ -410,22 +529,41 @@ class ScreenRecorderController:
         self._pause_started = None
         self._emitted_slots = 0
         self._frames_captured = 0
+        self._last_capture_t = now
         self._last_frame = None
         self._last_ui_emit = now
 
-        interval_ms = max(4, int(round(1000.0 / float(self._fps))))
-        self._timer_id = int(self._schedule_fn(interval_ms, self.tick))
+        interval_ms = max(MIN_CAPTURE_GAP_MS, int(round(1000.0 / float(self._fps))))
+        self._schedule_next(interval_ms)
 
         self._state = self._build_active_state(
             f"Recording {width}\u00d7{height} @ {self._fps} fps"
         )
         self._emit_state(self._state)
+        if on_ready is not None:
+            on_ready(True, None)
         return self._state
+
+    def _cancel_timer(self) -> None:
+        if self._timer_id is not None:
+            tid = self._timer_id
+            self._timer_id = None
+            self._cancel_fn(tid)
+
+    def _schedule_next(self, delay_ms: int) -> None:
+        self._cancel_timer()
+        self._timer_id = int(self._schedule_fn(max(1, int(delay_ms)), self._on_timer_tick))
+
+    def _on_timer_tick(self) -> bool:
+        self._timer_id = None
+        self.tick()
+        return False
 
     def pause(self) -> RecorderState:
         """Pause frame capture while keeping the active video stream open."""
         if not self._recording or self._paused:
             return self.get_state()
+        self._cancel_timer()
         self._paused = True
         self._pause_started = self._clock()
         self._state = self._build_active_state("Recording paused")
@@ -441,6 +579,8 @@ class ScreenRecorderController:
             self._pause_started = None
         self._paused = False
         self._last_ui_emit = self._clock()
+        interval_ms = max(MIN_CAPTURE_GAP_MS, int(round(1000.0 / float(self._fps))))
+        self._schedule_next(interval_ms)
         self._state = self._build_active_state(
             f"Recording {self._width}\u00d7{self._height} @ {self._fps} fps"
         )
@@ -455,8 +595,8 @@ class ScreenRecorderController:
 
     def tick(self) -> bool:
         """Timer callback: capture and submit frames according to elapsed wall clock."""
+        self._cancel_timer()
         if not self._recording or self._encoder is None:
-            self._timer_id = None
             return False
 
         enc_err = self._encoder.last_error
@@ -471,21 +611,45 @@ class ScreenRecorderController:
         elapsed = max(0.0, now - self._start_t - self._paused_accum)
         target_slot = int(elapsed * self._fps) + 1
         if target_slot <= self._emitted_slots:
+            next_slot_elapsed = float(self._emitted_slots) / float(self._fps)
+            remaining_ms = int(round((next_slot_elapsed - elapsed) * 1000.0))
+            self._schedule_next(max(MIN_CAPTURE_GAP_MS, remaining_ms))
             return True
 
-        frame = self._capture.capture_rgba(self._width, self._height)
-        if frame is None:
-            frame = self._last_frame
-            if frame is None:
-                return True
+        queue_full = bool(getattr(self._encoder, "is_queue_full", False))
+        is_dirty = bool(getattr(self._capture, "is_dirty", True))
+        stale = (now - self._last_capture_t) >= MAX_UNCHANGED_REUSE_SEC
+
+        if self._last_frame is not None and (queue_full or (not is_dirty and not stale)):
+            frame_item: bytes | Callable[[], bytes] = self._last_frame
         else:
-            self._last_frame = frame
-            self._frames_captured += 1
+            capture_lazy = getattr(self._capture, "capture_lazy", None)
+            captured = (
+                capture_lazy(self._width, self._height)
+                if callable(capture_lazy)
+                else self._capture.capture_rgba(self._width, self._height)
+            )
+            if captured is None:
+                if self._last_frame is None:
+                    interval_ms = max(MIN_CAPTURE_GAP_MS, int(round(1000.0 / float(self._fps))))
+                    self._schedule_next(interval_ms)
+                    return True
+                frame_item = self._last_frame
+            else:
+                self._last_frame = captured
+                self._frames_captured += 1
+                self._last_capture_t = now
+                frame_item = captured
 
         slots_needed = target_slot - self._emitted_slots
         repeat_count = min(slots_needed, _MAX_CATCHUP_FRAMES_PER_TICK)
-        for _ in range(repeat_count):
-            self._encoder.write_frame(frame, block=False)
+        if callable(frame_item) and hasattr(self._encoder, "write_frame_lazy"):
+            for _ in range(repeat_count):
+                self._encoder.write_frame_lazy(frame_item, block=False)
+        else:
+            raw_bytes = frame_item() if callable(frame_item) else frame_item
+            for _ in range(repeat_count):
+                self._encoder.write_frame(raw_bytes, block=False)
         self._emitted_slots = target_slot
 
         if self._frames_captured == 1 or (now - self._last_ui_emit) >= 0.2:
@@ -495,14 +659,16 @@ class ScreenRecorderController:
             )
             self._emit_state(self._state)
 
+        after = self._clock()
+        cur_elapsed = max(0.0, after - self._start_t - self._paused_accum)
+        next_slot_elapsed = float(self._emitted_slots) / float(self._fps)
+        remaining_ms = int(round((next_slot_elapsed - cur_elapsed) * 1000.0))
+        self._schedule_next(max(MIN_CAPTURE_GAP_MS, remaining_ms))
         return True
 
     def stop(self) -> RecorderState:
         """Stop capturing, flush and finalize the FFmpeg output file, and emit state."""
-        if self._timer_id is not None:
-            tid = self._timer_id
-            self._timer_id = None
-            self._cancel_fn(tid)
+        self._cancel_timer()
 
         if not self._recording and self._encoder is None:
             return self._state

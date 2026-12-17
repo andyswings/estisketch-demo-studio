@@ -36,7 +36,7 @@ pip install -e .
   - **Realistic Object Placement**: Optionally place default walls, doors, windows, rooms, stairs, and fixtures first, then select them and apply target properties/finishes via the Properties Dock.
   - **Per-Act Target Durations & Clean Capture Mode**: Configure target seconds for each act and hide canvas status pills so the recorded window stays spotless.
   - **Keyframes Tab (`Ctrl+Alt+K`)**: Capture 2D/3D/split camera poses, 3D sun/render-style states, and deduplicated floor-plan snapshots as you build and navigate; reorder keyframes, edit transition/hold durations and easing, save/load `.eskdemo.json` sequences, preview smoothly (progressively animating newly added elements), and render deterministically to `.mp4`/`.webm` via FFmpeg.
-  - **Built-in Screen Recorder (FFmpeg)**: Capture the full EstiSketch window (menus, docks, 2D/3D viewport) directly to `.mp4` (H.264) or `.webm` (VP9) in `Match Window`, 720p, 1080p, 1440p, or 4K at 24/30/60 fps with quality presets and optional auto-record during demo playback (requires `ffmpeg` on `PATH`).
+  - **Built-in Screen Recorder**: On Linux, defaults to **Native (Portal / PipeWire)** using GStreamer for zero-lag compositor capture (remembers window selection; click **Pick Window** to re-select). Also includes **In-App (GTK4 / FFmpeg)** capture across platforms. Supports `Match Window`, 720p, 1080p, 1440p, and 4K at 24/30/60 fps, `.mp4` (H.264) / `.webm` (VP9), quality presets, **Folder...** / **Save As...** output selection, and optional auto-record during demo playback.
   - **Timing Export**: Copy timestamp breakdowns or export recorded/planned timings as `.json`, `.csv`, `.txt` (with YouTube chapters), or `.srt`.
 - **CLI Mode**:
   ```bash

@@ -44,6 +44,7 @@ def test_build_addon_archive_contents(tmp_path: Path) -> None:
         "src/estisketch_demo_studio/keyframe_player.py",
         "src/estisketch_demo_studio/keyframes.py",
         "src/estisketch_demo_studio/plugin.py",
+        "src/estisketch_demo_studio/portal_recorder.py",
         "src/estisketch_demo_studio/pro_helpers.py",
         "src/estisketch_demo_studio/replay.py",
         "src/estisketch_demo_studio/scenarios.py",

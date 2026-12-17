@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import time
 from typing import Any, Callable
+import warnings
 
 import gi
 
@@ -24,6 +26,12 @@ from .keyframe_player import (  # noqa: E402
     KeyframePlaybackState,
     KeyframePlayer,
     capture_keyframe_from_app,
+)
+from .portal_recorder import (  # noqa: E402
+    PortalScreenCastRecorder,
+    clear_restore_token,
+    is_portal_screencast_available,
+    load_restore_token,
 )
 from .pro_helpers import ProAvailability, detect_pro_availability  # noqa: E402
 from .replay import (  # noqa: E402
@@ -132,12 +140,25 @@ class DemoStudioWindow(Gtk.Window):
         self._countdown_timer_id: int | None = None
         self._was_auto_minimized: bool = False
         self._recorder_capture = GtkWindowFrameCapture(self._app)
-        self._recorder = ScreenRecorderController(
+        self._inapp_recorder = ScreenRecorderController(
             self._recorder_capture,
             on_state_changed=self._on_recorder_state_changed,
         )
+        self._portal_available: bool = is_portal_screencast_available()
+        self._portal_recorder: PortalScreenCastRecorder | None = (
+            PortalScreenCastRecorder(on_state_changed=self._on_recorder_state_changed)
+            if self._portal_available
+            else None
+        )
+        self._recorder: ScreenRecorderController | PortalScreenCastRecorder = (
+            self._portal_recorder
+            if self._portal_recorder is not None
+            else self._inapp_recorder
+        )
+        self._rec_output_dir: Path | None = None
         self._rec_output_path: Path | None = None
         self._rec_started_by_playback: bool = False
+        self._active_file_dialog: Any = None
         self._timeline = KeyframeTimeline()
         self._keyframe_player = KeyframePlayer(
             self._app,
@@ -591,56 +612,82 @@ class DemoStudioWindow(Gtk.Window):
 
         grid = Gtk.Grid(row_spacing=6, column_spacing=8)
 
+        cap_lbl = Gtk.Label(label="Capture:")
+        cap_lbl.set_xalign(0.0)
+        grid.attach(cap_lbl, 0, 0, 1, 1)
+        backend_labels = (
+            ["Native (Portal / PipeWire)", "In-App (GTK4 / FFmpeg)"]
+            if self._portal_available
+            else ["In-App (GTK4 / FFmpeg)"]
+        )
+        self._rec_backend_dropdown = Gtk.DropDown(model=Gtk.StringList.new(backend_labels))
+        self._rec_backend_dropdown.set_selected(0)
+        self._rec_backend_dropdown.set_hexpand(True)
+        self._rec_backend_dropdown.connect("notify::selected", self._on_rec_backend_selected)
+        grid.attach(self._rec_backend_dropdown, 1, 0, 2, 1)
+
+        self._rec_reset_token_btn = Gtk.Button(label="Pick Window")
+        self._rec_reset_token_btn.set_tooltip_text(
+            "Clear saved window selection so the next recording asks which window to capture"
+        )
+        self._rec_reset_token_btn.connect("clicked", self._on_rec_reset_token_clicked)
+        grid.attach(self._rec_reset_token_btn, 3, 0, 1, 1)
+
         res_lbl = Gtk.Label(label="Resolution:")
         res_lbl.set_xalign(0.0)
-        grid.attach(res_lbl, 0, 0, 1, 1)
+        grid.attach(res_lbl, 0, 1, 1, 1)
         self._rec_res_dropdown = Gtk.DropDown(
             model=Gtk.StringList.new([lbl for lbl, _ in RESOLUTION_PRESETS])
         )
         self._rec_res_dropdown.set_selected(0)
         self._rec_res_dropdown.set_hexpand(True)
-        grid.attach(self._rec_res_dropdown, 1, 0, 1, 1)
+        grid.attach(self._rec_res_dropdown, 1, 1, 1, 1)
 
         fps_lbl = Gtk.Label(label="FPS:")
         fps_lbl.set_xalign(0.0)
-        grid.attach(fps_lbl, 2, 0, 1, 1)
+        grid.attach(fps_lbl, 2, 1, 1, 1)
         self._rec_fps_dropdown = Gtk.DropDown(
             model=Gtk.StringList.new([f"{fps} fps" for fps in FPS_PRESETS])
         )
         self._rec_fps_dropdown.set_selected(1)
-        grid.attach(self._rec_fps_dropdown, 3, 0, 1, 1)
+        grid.attach(self._rec_fps_dropdown, 3, 1, 1, 1)
 
         fmt_lbl = Gtk.Label(label="Format:")
         fmt_lbl.set_xalign(0.0)
-        grid.attach(fmt_lbl, 0, 1, 1, 1)
+        grid.attach(fmt_lbl, 0, 2, 1, 1)
         self._rec_format_dropdown = Gtk.DropDown(
             model=Gtk.StringList.new([lbl for lbl, _, _ in FORMAT_PRESETS])
         )
         self._rec_format_dropdown.set_selected(0)
         self._rec_format_dropdown.set_hexpand(True)
         self._rec_format_dropdown.connect("notify::selected", self._on_rec_format_selected)
-        grid.attach(self._rec_format_dropdown, 1, 1, 1, 1)
+        grid.attach(self._rec_format_dropdown, 1, 2, 1, 1)
 
         qual_lbl = Gtk.Label(label="Quality:")
         qual_lbl.set_xalign(0.0)
-        grid.attach(qual_lbl, 2, 1, 1, 1)
+        grid.attach(qual_lbl, 2, 2, 1, 1)
         self._rec_quality_dropdown = Gtk.DropDown(
             model=Gtk.StringList.new([lbl for lbl, _ in QUALITY_PRESETS])
         )
         self._rec_quality_dropdown.set_selected(0)
-        grid.attach(self._rec_quality_dropdown, 3, 1, 1, 1)
+        grid.attach(self._rec_quality_dropdown, 3, 2, 1, 1)
         box.append(grid)
 
         path_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._rec_path_label = Gtk.Label(label="")
         self._rec_path_label.set_xalign(0.0)
         self._rec_path_label.set_hexpand(True)
-        self._rec_path_label.set_ellipsize(3)
+        self._rec_path_label.set_ellipsize(1)
         self._rec_path_label.add_css_class("dim-label")
         path_row.append(self._rec_path_label)
 
+        self._rec_folder_btn = Gtk.Button(label="Folder...")
+        self._rec_folder_btn.set_tooltip_text("Choose folder for auto-named recordings")
+        self._rec_folder_btn.connect("clicked", self._on_rec_folder_clicked)
+        path_row.append(self._rec_folder_btn)
+
         self._rec_browse_btn = Gtk.Button(label="Save As...")
-        self._rec_browse_btn.set_tooltip_text("Choose output video filename")
+        self._rec_browse_btn.set_tooltip_text("Choose an exact output video filename")
         self._rec_browse_btn.connect("clicked", self._on_rec_browse_clicked)
         path_row.append(self._rec_browse_btn)
         box.append(path_row)
@@ -1200,6 +1247,28 @@ class DemoStudioWindow(Gtk.Window):
             main_win = getattr(self._app, "window", None)
             if main_win is not None and hasattr(main_win, "present"):
                 main_win.present()
+
+        auto_rec = (
+            self._rec_auto_with_playback_check.get_active()
+            and not self._recorder.is_recording
+            and not getattr(self._recorder, "is_starting", False)
+        )
+        if auto_rec and self._is_portal_backend_selected():
+            def _after_portal(ok: bool, _err: str | None) -> None:
+                if not ok:
+                    self._reset_idle_ui("Ready", hint="Demo recording cancelled")
+                    return
+                self._rec_started_by_playback = True
+                self._execute_playback_action(action)
+
+            self._start_recording(on_ready=_after_portal)
+            return
+
+        if self._execute_playback_action(action) and auto_rec and not self._recorder.is_recording:
+            if self._start_recording():
+                self._rec_started_by_playback = True
+
+    def _execute_playback_action(self, action: Callable[[], None]) -> bool:
         try:
             action()
         except Exception as exc:
@@ -1207,12 +1276,11 @@ class DemoStudioWindow(Gtk.Window):
                 f"Start failed: {exc}",
                 hint=f"Demo failed to start: {exc}",
             )
-            return
+            return False
         if self._controller is None or not self._controller.get_progress_state().running:
             self._reset_idle_ui("Ready")
-        elif self._rec_auto_with_playback_check.get_active() and not self._recorder.is_recording:
-            if self._start_recording():
-                self._rec_started_by_playback = True
+            return False
+        return True
 
     def _schedule_playback(self, action: Callable[[], None]) -> None:
         self._cancel_countdown(reset_ui=False)
@@ -1614,18 +1682,49 @@ class DemoStudioWindow(Gtk.Window):
             return QUALITY_PRESETS[idx][1]
         return "high"
 
+    def _is_portal_backend_selected(self) -> bool:
+        return (
+            self._portal_available
+            and self._portal_recorder is not None
+            and int(self._rec_backend_dropdown.get_selected()) == 0
+        )
+
+    def _format_short_path(self, path: Path) -> str:
+        home_str = str(Path.home())
+        full_str = str(path)
+        if full_str == home_str:
+            return "~"
+        if full_str.startswith(home_str + "/"):
+            return "~" + full_str[len(home_str):]
+        return full_str
+
     def _refresh_recorder_path_label(self) -> None:
         _codec, ext = self._selected_rec_codec_and_ext()
         if self._rec_output_path is not None:
-            self._rec_path_label.set_text(self._rec_output_path.name)
+            self._rec_path_label.set_text(self._format_short_path(self._rec_output_path))
             self._rec_path_label.set_tooltip_text(str(self._rec_output_path))
         else:
-            self._rec_path_label.set_text(f"Auto (~/Videos/estisketch_demo_\u2026{ext})")
+            target_dir = self._rec_output_dir or default_recording_path(extension=ext).parent
+            short_dir = self._format_short_path(target_dir)
+            self._rec_path_label.set_text(f"{short_dir}/estisketch_demo_\u2026{ext}")
             self._rec_path_label.set_tooltip_text(
-                "Saves a timestamped recording in ~/Videos (or ~)"
+                f"Saves timestamped recordings in {target_dir}"
             )
 
     def _refresh_recorder_availability(self) -> None:
+        is_portal = self._is_portal_backend_selected()
+        self._rec_reset_token_btn.set_visible(
+            is_portal and load_restore_token() is not None
+        )
+        if is_portal:
+            self._rec_toggle_btn.set_sensitive(True)
+            self._rec_auto_with_playback_check.set_sensitive(True)
+            if not self._recorder.is_recording and not getattr(
+                self._recorder, "is_starting", False
+            ):
+                self._rec_status_label.set_text("PipeWire ready (zero-lag native capture)")
+            return
+
         has_ffmpeg = find_ffmpeg() is not None
         if not has_ffmpeg:
             self._rec_toggle_btn.set_sensitive(False)
@@ -1636,15 +1735,30 @@ class DemoStudioWindow(Gtk.Window):
             return
         self._rec_toggle_btn.set_sensitive(True)
         self._rec_auto_with_playback_check.set_sensitive(True)
-        if not self._recorder.is_recording and not self._rec_status_label.get_text():
+        if not self._recorder.is_recording:
             self._rec_status_label.set_text("FFmpeg ready")
+
+    def _on_rec_backend_selected(self, _dd: Gtk.DropDown, _pspec: object) -> None:
+        if self._recorder.is_recording or getattr(self._recorder, "is_starting", False):
+            return
+        self._recorder = (
+            self._portal_recorder
+            if self._is_portal_backend_selected() and self._portal_recorder is not None
+            else self._inapp_recorder
+        )
+        self._refresh_recorder_availability()
+
+    def _on_rec_reset_token_clicked(self, _btn: Gtk.Button) -> None:
+        clear_restore_token()
+        self._rec_reset_token_btn.set_visible(False)
+        self._rec_status_label.set_text("Window selection cleared \u2014 next record will prompt")
 
     def _current_recording_config(self) -> RecordingConfig:
         codec, ext = self._selected_rec_codec_and_ext()
         out_path = (
             normalize_output_extension(self._rec_output_path, codec)
             if self._rec_output_path is not None
-            else default_recording_path(extension=ext)
+            else default_recording_path(directory=self._rec_output_dir, extension=ext)
         )
         return RecordingConfig(
             output_path=out_path,
@@ -1654,12 +1768,18 @@ class DemoStudioWindow(Gtk.Window):
             quality=self._selected_rec_quality(),
         )
 
-    def _start_recording(self) -> bool:
+    def _start_recording(
+        self,
+        *,
+        on_ready: Callable[[bool, str | None], None] | None = None,
+    ) -> bool:
         try:
-            self._recorder.start(self._current_recording_config())
+            self._recorder.start(self._current_recording_config(), on_ready=on_ready)
             return True
         except (FFmpegEncodeError, RuntimeError, ValueError, OSError) as exc:
             self._rec_status_label.set_text(f"Recording failed: {exc}")
+            if on_ready is not None:
+                on_ready(False, str(exc))
             return False
 
     def _stop_recording(self) -> None:
@@ -1667,7 +1787,7 @@ class DemoStudioWindow(Gtk.Window):
         self._recorder.stop()
 
     def _on_rec_toggle_clicked(self, _btn: Gtk.Button) -> None:
-        if self._recorder.is_recording:
+        if self._recorder.is_recording or getattr(self._recorder, "is_starting", False):
             self._stop_recording()
         else:
             self._start_recording()
@@ -1682,20 +1802,58 @@ class DemoStudioWindow(Gtk.Window):
             self._rec_output_path = normalize_output_extension(self._rec_output_path, codec)
         self._refresh_recorder_path_label()
 
-    def _on_rec_browse_clicked(self, _btn: Gtk.Button) -> None:
-        codec, ext = self._selected_rec_codec_and_ext()
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Save Screen Recording")
-        dlg.set_modal(True)
-        initial = (
-            self._rec_output_path.name
-            if self._rec_output_path is not None
-            else default_recording_path(extension=ext).name
-        )
-        dlg.set_initial_name(initial)
+    def _show_save_file_dialog(
+        self,
+        title: str,
+        initial_folder: Path,
+        initial_name: str,
+        filters: list[tuple[str, str]],
+        on_selected: Callable[[Path], None],
+    ) -> None:
+        if sys.platform not in ("win32", "darwin"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                dialog = Gtk.FileChooserDialog(
+                    title=title,
+                    transient_for=self,
+                    modal=True,
+                    action=Gtk.FileChooserAction.SAVE,
+                )
+                dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+                dialog.add_button("Save", Gtk.ResponseType.ACCEPT)
+                dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+                if initial_folder.is_dir():
+                    dialog.set_current_folder(Gio.File.new_for_path(str(initial_folder)))
+                dialog.set_current_name(initial_name)
+                for name, pattern in filters:
+                    flt = Gtk.FileFilter()
+                    flt.set_name(name)
+                    flt.add_pattern(pattern)
+                    dialog.add_filter(flt)
 
+                def _on_resp(dlg: Gtk.FileChooserDialog, resp_id: int) -> None:
+                    chosen_path: str | None = None
+                    if resp_id == Gtk.ResponseType.ACCEPT:
+                        gf = dlg.get_file()
+                        chosen_path = gf.get_path() if gf is not None else None
+                    dlg.destroy()
+                    self._active_file_dialog = None
+                    if chosen_path:
+                        on_selected(Path(chosen_path))
+
+                dialog.connect("response", _on_resp)
+                self._active_file_dialog = dialog
+                dialog.present()
+            return
+
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title(title)
+        dlg.set_modal(True)
+        if initial_folder.is_dir():
+            dlg.set_initial_folder(Gio.File.new_for_path(str(initial_folder)))
+        dlg.set_initial_name(initial_name)
         store = Gio.ListStore.new(Gtk.FileFilter)
-        for name, pattern in (("MP4 Video (*.mp4)", "*.mp4"), ("WebM Video (*.webm)", "*.webm")):
+        for name, pattern in filters:
             flt = Gtk.FileFilter()
             flt.set_name(name)
             flt.add_pattern(pattern)
@@ -1703,25 +1861,130 @@ class DemoStudioWindow(Gtk.Window):
         dlg.set_filters(store)
 
         def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            self._active_file_dialog = None
             try:
                 gfile = obj.save_finish(result)
             except Exception:
                 return
             chosen = gfile.get_path() if gfile is not None else None
-            if not chosen:
-                return
-            self._rec_output_path = normalize_output_extension(Path(chosen), codec)
-            self._refresh_recorder_path_label()
+            if chosen:
+                on_selected(Path(chosen))
 
+        self._active_file_dialog = dlg
         dlg.save(self, None, _on_done, None)
 
+    def _show_select_folder_dialog(
+        self,
+        title: str,
+        initial_folder: Path,
+        on_selected: Callable[[Path], None],
+    ) -> None:
+        if sys.platform not in ("win32", "darwin"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                dialog = Gtk.FileChooserDialog(
+                    title=title,
+                    transient_for=self,
+                    modal=True,
+                    action=Gtk.FileChooserAction.SELECT_FOLDER,
+                )
+                dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+                dialog.add_button("Select", Gtk.ResponseType.ACCEPT)
+                dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+                if initial_folder.is_dir():
+                    dialog.set_current_folder(Gio.File.new_for_path(str(initial_folder)))
+
+                def _on_resp(dlg: Gtk.FileChooserDialog, resp_id: int) -> None:
+                    chosen_path: str | None = None
+                    if resp_id == Gtk.ResponseType.ACCEPT:
+                        gf = dlg.get_file()
+                        chosen_path = gf.get_path() if gf is not None else None
+                    dlg.destroy()
+                    self._active_file_dialog = None
+                    if chosen_path:
+                        on_selected(Path(chosen_path))
+
+                dialog.connect("response", _on_resp)
+                self._active_file_dialog = dialog
+                dialog.present()
+            return
+
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title(title)
+        dlg.set_modal(True)
+        if initial_folder.is_dir():
+            dlg.set_initial_folder(Gio.File.new_for_path(str(initial_folder)))
+
+        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            self._active_file_dialog = None
+            try:
+                gfile = obj.select_folder_finish(result)
+            except Exception:
+                return
+            chosen = gfile.get_path() if gfile is not None else None
+            if chosen:
+                on_selected(Path(chosen))
+
+        self._active_file_dialog = dlg
+        dlg.select_folder(self, None, _on_done, None)
+
+    def _on_rec_folder_clicked(self, _btn: Gtk.Button) -> None:
+        initial_dir = (
+            self._rec_output_dir
+            or (self._rec_output_path.parent if self._rec_output_path is not None else None)
+            or default_recording_path().parent
+        )
+
+        def _apply(folder: Path) -> None:
+            self._rec_output_dir = folder
+            self._rec_output_path = None
+            self._refresh_recorder_path_label()
+
+        self._show_select_folder_dialog("Select Recording Folder", initial_dir, _apply)
+
+    def _on_rec_browse_clicked(self, _btn: Gtk.Button) -> None:
+        codec, ext = self._selected_rec_codec_and_ext()
+        initial_dir = (
+            self._rec_output_path.parent
+            if self._rec_output_path is not None
+            else (self._rec_output_dir or default_recording_path(extension=ext).parent)
+        )
+        initial_name = (
+            self._rec_output_path.name
+            if self._rec_output_path is not None
+            else default_recording_path(directory=initial_dir, extension=ext).name
+        )
+
+        def _apply(chosen: Path) -> None:
+            self._rec_output_path = normalize_output_extension(chosen, codec)
+            self._rec_output_dir = self._rec_output_path.parent
+            self._refresh_recorder_path_label()
+
+        self._show_save_file_dialog(
+            "Save Screen Recording",
+            initial_dir,
+            initial_name,
+            [("MP4 Video (*.mp4)", "*.mp4"), ("WebM Video (*.webm)", "*.webm")],
+            _apply,
+        )
+
     def _on_recorder_state_changed(self, state: RecorderState) -> None:
+        starting = getattr(self._recorder, "is_starting", False)
+        active = state.recording or starting
+        supports_pause = getattr(self._recorder, "supports_pause", True)
+
         if state.recording:
             self._rec_toggle_btn.set_label("Stop Recording")
             self._rec_toggle_btn.remove_css_class("suggested-action")
             self._rec_toggle_btn.add_css_class("destructive-action")
-            self._rec_pause_btn.set_sensitive(True)
+            self._rec_pause_btn.set_sensitive(supports_pause)
             self._rec_pause_btn.set_label("Resume Rec" if state.paused else "Pause Rec")
+        elif starting:
+            self._rec_toggle_btn.set_label("Cancel Picker")
+            self._rec_toggle_btn.remove_css_class("suggested-action")
+            self._rec_toggle_btn.add_css_class("destructive-action")
+            self._rec_pause_btn.set_sensitive(False)
+            self._rec_pause_btn.set_label("Pause Rec")
         else:
             self._rec_started_by_playback = False
             self._rec_toggle_btn.set_label("Record")
@@ -1731,19 +1994,26 @@ class DemoStudioWindow(Gtk.Window):
             self._rec_pause_btn.set_label("Pause Rec")
 
         for widget in (
+            self._rec_backend_dropdown,
+            self._rec_reset_token_btn,
             self._rec_res_dropdown,
             self._rec_fps_dropdown,
             self._rec_format_dropdown,
             self._rec_quality_dropdown,
+            self._rec_folder_btn,
             self._rec_browse_btn,
         ):
-            widget.set_sensitive(not state.recording)
+            widget.set_sensitive(not active)
 
         self._rec_clock_label.set_text(format_timestamp(state.elapsed_sec))
         self._rec_status_label.set_text(state.status_message)
-        if not state.recording and find_ffmpeg() is None:
-            self._rec_toggle_btn.set_sensitive(False)
-            self._rec_auto_with_playback_check.set_sensitive(False)
+        if not active:
+            self._rec_reset_token_btn.set_visible(
+                self._is_portal_backend_selected() and load_restore_token() is not None
+            )
+            if not self._is_portal_backend_selected() and find_ffmpeg() is None:
+                self._rec_toggle_btn.set_sensitive(False)
+                self._rec_auto_with_playback_check.set_sensitive(False)
 
     def add_keyframe_from_current_view(self, *, switch_to_tab: bool = True) -> Keyframe:
         """Capture current EstiSketch view/model state and append/insert a keyframe."""
@@ -1992,31 +2262,14 @@ class DemoStudioWindow(Gtk.Window):
             self._keyframe_player.stop()
             return
         codec, ext = self._selected_rec_codec_and_ext()
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Render Keyframe Video")
-        dlg.set_modal(True)
-        dlg.set_initial_name(
-            default_recording_path(prefix="estisketch_keyframes", extension=ext).name
-        )
+        initial_dir = self._rec_output_dir or default_recording_path(extension=ext).parent
+        initial_name = default_recording_path(
+            directory=initial_dir, prefix="estisketch_keyframes", extension=ext
+        ).name
 
-        store = Gio.ListStore.new(Gtk.FileFilter)
-        for name, pattern in (("MP4 Video (*.mp4)", "*.mp4"), ("WebM Video (*.webm)", "*.webm")):
-            flt = Gtk.FileFilter()
-            flt.set_name(name)
-            flt.add_pattern(pattern)
-            store.append(flt)
-        dlg.set_filters(store)
-
-        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
-            try:
-                gfile = obj.save_finish(result)
-            except Exception:
-                return
-            chosen = gfile.get_path() if gfile is not None else None
-            if not chosen:
-                return
+        def _apply(chosen: Path) -> None:
             cfg = RecordingConfig(
-                output_path=normalize_output_extension(Path(chosen), codec),
+                output_path=normalize_output_extension(chosen, codec),
                 resolution=self._selected_rec_resolution(),
                 fps=self._selected_rec_fps(),
                 codec=codec,
@@ -2027,28 +2280,21 @@ class DemoStudioWindow(Gtk.Window):
             except (FFmpegEncodeError, RuntimeError, ValueError, OSError) as exc:
                 self._kf_status_label.set_text(f"Render failed: {exc}")
 
-        dlg.save(self, None, _on_done, None)
+        self._show_save_file_dialog(
+            "Render Keyframe Video",
+            initial_dir,
+            initial_name,
+            [("MP4 Video (*.mp4)", "*.mp4"), ("WebM Video (*.webm)", "*.webm")],
+            _apply,
+        )
 
     def _on_kf_load_clicked(self, _btn: Gtk.Button) -> None:
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Load Keyframe Sequence")
-        dlg.set_modal(True)
-        store = Gio.ListStore.new(Gtk.FileFilter)
         flt = Gtk.FileFilter()
         flt.set_name("Demo Studio Keyframes (*.eskdemo.json, *.json)")
         flt.add_pattern("*.eskdemo.json")
         flt.add_pattern("*.json")
-        store.append(flt)
-        dlg.set_filters(store)
 
-        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
-            try:
-                gfile = obj.open_finish(result)
-            except Exception:
-                return
-            chosen = gfile.get_path() if gfile is not None else None
-            if not chosen:
-                return
+        def _on_chosen(chosen: str) -> None:
             try:
                 loaded = KeyframeTimeline.load(chosen)
             except (OSError, ValueError) as exc:
@@ -2060,30 +2306,20 @@ class DemoStudioWindow(Gtk.Window):
             self._refresh_keyframes_ui()
             self._kf_status_label.set_text(f"Loaded {Path(chosen).name}")
 
-        dlg.open(self, None, _on_done, None)
+        initial_dir = self._rec_output_dir or default_recording_path().parent
+        open_file_dialog(
+            self,
+            "Load Keyframe Sequence",
+            [flt],
+            _on_chosen,
+            default_filter=flt,
+            initial_folder=initial_dir,
+        )
 
     def _on_kf_save_clicked(self, _btn: Gtk.Button) -> None:
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Save Keyframe Sequence")
-        dlg.set_modal(True)
-        dlg.set_initial_name("walkthrough.eskdemo.json")
-        store = Gio.ListStore.new(Gtk.FileFilter)
-        flt = Gtk.FileFilter()
-        flt.set_name("Demo Studio Keyframes (*.eskdemo.json, *.json)")
-        flt.add_pattern("*.eskdemo.json")
-        flt.add_pattern("*.json")
-        store.append(flt)
-        dlg.set_filters(store)
+        initial_dir = self._rec_output_dir or default_recording_path().parent
 
-        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
-            try:
-                gfile = obj.save_finish(result)
-            except Exception:
-                return
-            chosen = gfile.get_path() if gfile is not None else None
-            if not chosen:
-                return
-            target = Path(chosen)
+        def _apply(target: Path) -> None:
             if not target.name.endswith(".json"):
                 target = Path(f"{target}.eskdemo.json")
             try:
@@ -2092,7 +2328,13 @@ class DemoStudioWindow(Gtk.Window):
             except OSError as exc:
                 self._kf_status_label.set_text(f"Save failed: {exc}")
 
-        dlg.save(self, None, _on_done, None)
+        self._show_save_file_dialog(
+            "Save Keyframe Sequence",
+            initial_dir,
+            "walkthrough.eskdemo.json",
+            [("Demo Studio Keyframes (*.eskdemo.json, *.json)", "*.eskdemo.json")],
+            _apply,
+        )
 
     def _on_kf_clear_clicked(self, _btn: Gtk.Button) -> None:
         self._timeline = KeyframeTimeline()
@@ -2135,7 +2377,9 @@ class DemoStudioWindow(Gtk.Window):
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._cancel_countdown(reset_ui=False)
         self._keyframe_player.stop()
-        self._recorder.dispose()
+        self._inapp_recorder.dispose()
+        if self._portal_recorder is not None:
+            self._portal_recorder.dispose()
         if self._controller is not None:
             self._controller.abort()
             self._controller = None

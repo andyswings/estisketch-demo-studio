@@ -9,6 +9,7 @@ import queue
 import shutil
 import subprocess
 import threading
+from typing import Callable
 
 SUPPORTED_CODECS: tuple[str, ...] = ("h264", "vp9")
 QUALITY_CRF_MAP: dict[str, dict[str, int]] = {
@@ -44,6 +45,7 @@ class VideoEncodeConfig:
     quality: str = "high"
     pixel_format: str = "rgba"
     preset: str = "veryfast"
+    tune: str | None = None
     ffmpeg_path: str | Path | None = None
 
 
@@ -123,12 +125,16 @@ def build_ffmpeg_command(config: VideoEncodeConfig) -> list[str]:
     ]
 
     if config.codec == "h264":
-        cmd.extend(
+        h264_args = [
+            "-c:v",
+            "libx264",
+            "-preset",
+            config.preset,
+        ]
+        if config.tune:
+            h264_args.extend(["-tune", str(config.tune)])
+        h264_args.extend(
             [
-                "-c:v",
-                "libx264",
-                "-preset",
-                config.preset,
                 "-crf",
                 str(crf),
                 "-pix_fmt",
@@ -138,6 +144,7 @@ def build_ffmpeg_command(config: VideoEncodeConfig) -> list[str]:
                 str(config.output_path),
             ]
         )
+        cmd.extend(h264_args)
     elif config.codec == "vp9":
         cmd.extend(
             [
@@ -172,14 +179,10 @@ class FFmpegVideoEncoder:
     ) -> None:
         self._config = config
         self._expected_frame_bytes = _validate_encode_config(config)
-        qsize = (
-            max(1, int(max_queue_frames))
-            if max_queue_frames is not None
-            else max(4, min(12, config.fps))
-        )
-        self._queue: queue.Queue[bytes | bytearray | memoryview | None] = queue.Queue(
-            maxsize=qsize
-        )
+        qsize = max(1, int(max_queue_frames)) if max_queue_frames is not None else 4
+        self._queue: queue.Queue[
+            bytes | bytearray | memoryview | Callable[[], bytes | bytearray | memoryview] | None
+        ] = queue.Queue(maxsize=qsize)
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[bytes] | None = None
         self._writer_thread: threading.Thread | None = None
@@ -200,6 +203,11 @@ class FFmpegVideoEncoder:
         """Whether the encoder subprocess is currently active."""
         with self._lock:
             return self._running
+
+    @property
+    def is_queue_full(self) -> bool:
+        """Whether the pending frame queue has reached capacity."""
+        return self._queue.full()
 
     @property
     def frames_written(self) -> int:
@@ -279,16 +287,33 @@ class FFmpegVideoEncoder:
             raise ValueError(
                 f"Expected {self._expected_frame_bytes} frame bytes, got {len(frame)}."
             )
+        return self._submit_item(frame, block=block)
+
+    def write_frame_lazy(
+        self,
+        loader: Callable[[], bytes | bytearray | memoryview],
+        *,
+        block: bool = False,
+    ) -> bool:
+        """Submit a frame-producing callable evaluated on the background writer thread."""
+        return self._submit_item(loader, block=block)
+
+    def _submit_item(
+        self,
+        item: bytes | bytearray | memoryview | Callable[[], bytes | bytearray | memoryview],
+        *,
+        block: bool,
+    ) -> bool:
         with self._lock:
             if not self._running or self._last_error is not None:
                 return False
 
         if block:
-            self._queue.put(frame)
+            self._queue.put(item)
             return True
 
         try:
-            self._queue.put_nowait(frame)
+            self._queue.put_nowait(item)
             return True
         except queue.Full:
             with self._lock:
@@ -416,8 +441,13 @@ class FFmpegVideoEncoder:
             if item is None:
                 break
             try:
-                stdin.write(item)
-            except (BrokenPipeError, OSError, ValueError) as exc:
+                data = item() if callable(item) else item
+                if len(data) != self._expected_frame_bytes:
+                    raise ValueError(
+                        f"Expected {self._expected_frame_bytes} frame bytes, got {len(data)}."
+                    )
+                stdin.write(data)
+            except (BrokenPipeError, OSError, ValueError, RuntimeError) as exc:
                 with self._lock:
                     if self._last_error is None:
                         self._last_error = str(exc)

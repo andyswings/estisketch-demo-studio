@@ -631,6 +631,7 @@ class KeyframePlayer:
 
         fps = max(1, min(120, int(config.fps)))
         out_path = normalize_output_extension(Path(config.output_path), config.codec)
+        pixel_format = getattr(self._capture, "pixel_format", "rgba")
         enc_cfg = VideoEncodeConfig(
             output_path=out_path,
             width=width,
@@ -638,6 +639,7 @@ class KeyframePlayer:
             fps=fps,
             codec=config.codec,
             quality=config.quality,
+            pixel_format=pixel_format,
             preset=preset,
             ffmpeg_path=config.ffmpeg_path,
         )

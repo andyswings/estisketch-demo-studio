@@ -10,7 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from estisketch_demo_studio.portal_recorder import (
+    build_gst_pipeline_description,
+    clear_restore_token,
+    load_restore_token,
+    save_restore_token,
+)
 from estisketch_demo_studio.screen_recorder import (
+    GtkWindowFrameCapture,
+    MAX_UNCHANGED_REUSE_SEC,
+    MIN_CAPTURE_GAP_MS,
     RecorderState,
     RecordingConfig,
     ScreenRecorderController,
@@ -316,7 +325,8 @@ def test_screen_recorder_controller_pacing_pause_and_errors(
     assert final.recording is False
     assert final.frames_written == 5
     assert final.error is None
-    assert cancelled == [1]
+    assert len(cancelled) == len(scheduled)
+    assert cancelled[-1] == len(scheduled)
 
     # Async encoder failure stops cleanly on next tick
     ctrl.start(RecordingConfig(output_path=tmp_path / "err", resolution=(1280, 720), fps=30))
@@ -331,6 +341,200 @@ def test_screen_recorder_controller_pacing_pause_and_errors(
     assert capture.closed is True
 
 
+def test_encoder_bgra_zerolatency_and_lazy_frame(tmp_path: Path) -> None:
+    fake_bin = _fake_ffmpeg_exe(tmp_path, "import sys; sys.exit(0)")
+    cfg = VideoEncodeConfig(
+        output_path=tmp_path / "bgra.mp4",
+        width=64,
+        height=48,
+        fps=30,
+        codec="h264",
+        quality="high",
+        pixel_format="bgra",
+        tune="zerolatency",
+        ffmpeg_path=fake_bin,
+    )
+    cmd = build_ffmpeg_command(cfg)
+    assert "-pixel_format" in cmd
+    assert cmd[cmd.index("-pixel_format") + 1] == "bgra"
+    assert "-tune" in cmd
+    assert cmd[cmd.index("-tune") + 1] == "zerolatency"
+
+    if shutil.which("ffmpeg") is None:
+        return
+
+    real_cfg = VideoEncodeConfig(
+        output_path=tmp_path / "real_bgra.mp4",
+        width=64,
+        height=48,
+        fps=24,
+        codec="h264",
+        quality="high",
+        pixel_format="bgra",
+        tune="zerolatency",
+    )
+    calls = {"count": 0}
+    bgra_frame = bytes([255, 0, 0, 255] * (64 * 48))
+
+    def _loader() -> bytes:
+        calls["count"] += 1
+        return bgra_frame
+
+    with FFmpegVideoEncoder(real_cfg) as enc:
+        for _ in range(4):
+            assert enc.write_frame_lazy(_loader, block=True)
+    assert calls["count"] == 4
+    assert real_cfg.output_path.is_file()
+    assert real_cfg.output_path.stat().st_size > 100
+
+
+def test_recorder_skips_capture_when_queue_full_or_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "estisketch_demo_studio.screen_recorder.find_ffmpeg",
+        lambda _p=None: Path("/usr/bin/ffmpeg"),
+    )
+    now = [10.0]
+    scheduled: list[tuple[int, object]] = []
+
+    class _DirtyCapture(_FakeCapture):
+        def __init__(self) -> None:
+            super().__init__((320, 240))
+            self.pixel_format = "bgra"
+            self.is_dirty = True
+
+        def capture_lazy(self, width: int, height: int):
+            self.is_dirty = False
+            data = self.capture_rgba(width, height)
+            return (lambda: data) if data is not None else None
+
+    class _QueueAwareEncoder(_FakeEncoder):
+        def __init__(self, config: VideoEncodeConfig) -> None:
+            super().__init__(config)
+            self.is_queue_full = False
+
+        def write_frame_lazy(self, loader, *, block: bool = False) -> bool:
+            return self.write_frame(loader(), block=block)
+
+    encoders: list[_QueueAwareEncoder] = []
+    capture = _DirtyCapture()
+    ctrl = ScreenRecorderController(
+        capture,
+        encoder_factory=lambda cfg: (encoders.append(_QueueAwareEncoder(cfg)), encoders[-1])[1],
+        schedule_fn=lambda ms, cb: (scheduled.append((ms, cb)), len(scheduled))[1],
+        cancel_fn=lambda _tid: None,
+        clock=lambda: now[0],
+    )
+    ctrl.start(RecordingConfig(output_path=tmp_path / "opt.mp4", fps=30))
+    assert encoders[0].config.pixel_format == "bgra"
+    assert encoders[0].config.tune == "zerolatency"
+
+    # Slot 1: dirty=True -> captures once, clears dirty
+    ctrl.tick()
+    assert len(capture.captured_sizes) == 1
+
+    # Slot 2 within MAX_UNCHANGED_REUSE_SEC and dirty=False -> reuses frame, no GPU capture
+    now[0] += 0.04
+    ctrl.tick()
+    assert len(capture.captured_sizes) == 1
+    assert encoders[0].frames_written == 2
+
+    # Slot 3 past MAX_UNCHANGED_REUSE_SEC -> refreshes capture even if dirty=False
+    now[0] += MAX_UNCHANGED_REUSE_SEC + 0.05
+    ctrl.tick()
+    assert len(capture.captured_sizes) == 2
+
+    # Mark dirty=True, but queue is full -> skips GPU capture and reuses last frame
+    capture.is_dirty = True
+    encoders[0].is_queue_full = True
+    now[0] += 0.05
+    ctrl.tick()
+    assert len(capture.captured_sizes) == 2
+
+    # Adaptive delay is always >= MIN_CAPTURE_GAP_MS even when capture runs slow
+    assert all(ms >= MIN_CAPTURE_GAP_MS for ms, _ in scheduled)
+    ctrl.stop()
+
+
+def test_portal_gst_pipeline_description_and_restore_token(tmp_path: Path) -> None:
+    out_mp4 = tmp_path / "dir with spaces" / "out'file.mp4"
+    desc_h264 = build_gst_pipeline_description(
+        RecordingConfig(
+            output_path=out_mp4,
+            resolution=(1920, 1080),
+            fps=30,
+            codec="h264",
+            quality="high",
+        )
+    )
+    assert "pipewiresrc name=src" in desc_h264
+    assert "filesink name=sink" in desc_h264
+    assert "videoscale add-borders=true" in desc_h264
+    assert "width=1920,height=1080" in desc_h264
+    assert "x264enc" in desc_h264
+    assert "quantizer=18" in desc_h264
+    assert str(out_mp4) not in desc_h264
+
+    desc_odd = build_gst_pipeline_description(
+        RecordingConfig(output_path=tmp_path / "v.webm", fps=60, codec="vp9", quality="balanced"),
+        stream_size=(1281, 721),
+    )
+    assert "width=1280,height=720" in desc_odd
+    assert "vp9enc" in desc_odd
+    assert "cq-level=30" in desc_odd
+
+    tok_file = tmp_path / "sub" / "token"
+    assert load_restore_token(tok_file) is None
+    save_restore_token("abc-123", tok_file)
+    assert load_restore_token(tok_file) == "abc-123"
+    clear_restore_token(tok_file)
+    assert load_restore_token(tok_file) is None
+
+
+def test_gtk_window_capture_preserves_window_background() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import GLib, Gtk
+
+    if not Gtk.init_check():
+        pytest.skip("GTK display unavailable")
+
+    win = Gtk.Window()
+    win.set_default_size(320, 200)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.append(Gtk.Label(label="Theme Background Check"))
+    win.set_child(box)
+    win.present()
+
+    ctx = GLib.MainContext.default()
+    try:
+        for _ in range(80):
+            while ctx.pending():
+                ctx.iteration(False)
+            if box.get_width() > 0 and win.get_renderer() is not None:
+                break
+            GLib.usleep(10_000)
+
+        if box.get_width() <= 0:
+            pytest.skip("Window not allocated in headless display")
+
+        cap = GtkWindowFrameCapture(win, pixel_format="rgba")
+        try:
+            raw = cap.capture_rgba(320, 200)
+            assert raw is not None
+            assert len(raw) == 320 * 200 * 4
+            # Center pixel should reflect Gtk.Window's theme background (not pure black)
+            idx = (100 * 320 + 160) * 4
+            r, g, b, a = raw[idx], raw[idx + 1], raw[idx + 2], raw[idx + 3]
+            assert a == 255
+            assert (r + g + b) > 0
+        finally:
+            cap.close()
+    finally:
+        win.close()
+
+
 def test_studio_window_recorder_ui_and_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -343,7 +547,11 @@ def test_studio_window_recorder_ui_and_close(
 
     from estisketch_demo_studio.studio_window import DemoStudioWindow
 
-    # 1. Missing ffmpeg disables Record and auto-record
+    # 1. In-App backend without ffmpeg disables Record and auto-record
+    monkeypatch.setattr(
+        "estisketch_demo_studio.studio_window.is_portal_screencast_available",
+        lambda: False,
+    )
     monkeypatch.setattr("estisketch_demo_studio.studio_window.find_ffmpeg", lambda _p=None: None)
     win_no_ff = DemoStudioWindow(SimpleNamespace())
     try:
@@ -353,7 +561,7 @@ def test_studio_window_recorder_ui_and_close(
     finally:
         win_no_ff.close()
 
-    # 2. Available ffmpeg enables controls, format switch updates extension, close stops recording
+    # 2. Available ffmpeg enables controls, folder/path display & format switch work
     monkeypatch.setattr(
         "estisketch_demo_studio.studio_window.find_ffmpeg",
         lambda _p=None: Path("/usr/bin/ffmpeg"),
@@ -366,16 +574,26 @@ def test_studio_window_recorder_ui_and_close(
         assert win._selected_rec_fps() == 30
         assert win._selected_rec_codec_and_ext() == ("h264", ".mp4")
 
-        win._rec_output_path = tmp_path / "walkthrough.mp4"
+        custom_dir = tmp_path / "captures"
+        custom_dir.mkdir()
+        win._rec_output_dir = custom_dir
+        win._rec_output_path = None
+        win._refresh_recorder_path_label()
+        assert str(custom_dir) in win._rec_path_label.get_text()
+        assert win._current_recording_config().output_path.parent == custom_dir
+
+        win._rec_output_path = custom_dir / "walkthrough.mp4"
         win._rec_format_dropdown.set_selected(1)
-        assert win._rec_output_path == tmp_path / "walkthrough.webm"
+        assert win._rec_output_path == custom_dir / "walkthrough.webm"
+        win._refresh_recorder_path_label()
+        assert "walkthrough.webm" in win._rec_path_label.get_text()
 
         disposed = {"called": False}
 
         def _fake_dispose() -> None:
             disposed["called"] = True
 
-        win._recorder.dispose = _fake_dispose  # type: ignore[method-assign]
+        win._inapp_recorder.dispose = _fake_dispose  # type: ignore[method-assign]
         win.emit("close-request")
         assert disposed["called"] is True
     finally:

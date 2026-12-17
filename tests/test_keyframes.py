@@ -212,8 +212,9 @@ def test_model_snapshot_roundtrip_and_progressive_diff() -> None:
 
 
 class _FakeCapture:
-    def __init__(self, size: tuple[int, int] = (320, 240)) -> None:
+    def __init__(self, size: tuple[int, int] = (320, 240), *, pixel_format: str = "bgra") -> None:
         self.size = size
+        self.pixel_format = pixel_format
         self.captures = 0
 
     def current_size(self) -> tuple[int, int]:
@@ -328,6 +329,7 @@ def test_keyframe_player_preview_and_offline_render(
     player.start_render(RecordingConfig(output_path=out_mp4, fps=10), preset="medium")
     assert player.is_rendering is True
     assert encoders[0].config.preset == "medium"
+    assert encoders[0].config.pixel_format == "bgra"
 
     steps = 0
     while player._render_step():
