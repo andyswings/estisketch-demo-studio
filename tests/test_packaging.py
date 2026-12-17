@@ -34,7 +34,7 @@ def test_build_addon_archive_contents(tmp_path: Path) -> None:
     build_addon_archive = _load_build_addon_archive()
     zip_path = build_addon_archive(REPO_ROOT, output_dir=tmp_path)
 
-    assert zip_path.name == "estisketch-demo-studio-0.1.0-addon.zip"
+    assert zip_path.name == "estisketch-demo-studio-1.0.0-addon.zip"
     assert zip_path.is_file()
 
     expected_entries = {

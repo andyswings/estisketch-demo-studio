@@ -20,7 +20,7 @@ class DemoStudioPlugin:
     metadata = PluginMetadata(
         plugin_id="estisketch_demo_studio.demo_studio",
         name="EstiSketch Demo Studio",
-        version="0.1.0",
+        version="1.0.0",
         description=(
             "Hands-free 3-act promo demo choreography and floating recorder studio "
             "with live speed, act-jump, and clean-capture controls."

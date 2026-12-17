@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "estisketch-demo-studio"
-version = "0.1.0"
+version = "1.0.0"
 description = "Automated 3-act promo demo choreography and floating recorder studio for EstiSketch"
 readme = "README.md"
 authors = [

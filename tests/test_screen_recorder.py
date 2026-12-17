@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from estisketch_demo_studio.portal_recorder import (
+    PortalScreenCastRecorder,
     build_gst_pipeline_description,
     clear_restore_token,
     load_restore_token,
@@ -490,6 +492,108 @@ def test_portal_gst_pipeline_description_and_restore_token(tmp_path: Path) -> No
     assert load_restore_token(tok_file) == "abc-123"
     clear_restore_token(tok_file)
     assert load_restore_token(tok_file) is None
+
+
+def test_portal_open_pipewire_uses_unix_fd_list_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gio, GLib, Gst
+
+    Gst.init(None)
+
+    r_fd, w_fd = os.pipe()
+    fd_list = Gio.UnixFDList.new()
+    idx = fd_list.append(r_fd)
+    os.close(r_fd)
+    os.close(w_fd)
+
+    class _FakeBus:
+        def call_with_unix_fd_list_sync(self, *_args: object):
+            return GLib.Variant("(h)", (idx,)), fd_list
+
+        def call(self, *_args: object) -> None:
+            pass
+
+    class _FakeElement:
+        def __init__(self) -> None:
+            self.props_set: dict[str, object] = {}
+
+        def set_property(self, name: str, val: object) -> None:
+            self.props_set[name] = val
+
+    class _FakeGstBus:
+        def __init__(self) -> None:
+            self.callbacks: dict[str, object] = {}
+
+        def add_signal_watch(self) -> None:
+            pass
+
+        def remove_signal_watch(self) -> None:
+            pass
+
+        def connect(self, sig: str, cb: object) -> int:
+            self.callbacks[sig] = cb
+            return len(self.callbacks)
+
+        def disconnect(self, _sid: int) -> None:
+            pass
+
+        def timed_pop_filtered(self, *_args: object) -> None:
+            return None
+
+    class _FakePipeline:
+        def __init__(self) -> None:
+            self.src = _FakeElement()
+            self.sink = _FakeElement()
+            self.bus = _FakeGstBus()
+            self.states: list[object] = []
+            self.events: list[object] = []
+
+        def get_by_name(self, name: str) -> _FakeElement | None:
+            return {"src": self.src, "sink": self.sink}.get(name)
+
+        def get_bus(self) -> _FakeGstBus:
+            return self.bus
+
+        def set_state(self, state: object) -> object:
+            self.states.append(state)
+            return Gst.StateChangeReturn.SUCCESS
+
+        def send_event(self, ev: object) -> bool:
+            self.events.append(ev)
+            return True
+
+    fake_pipe = _FakePipeline()
+    monkeypatch.setattr(Gst, "parse_launch", lambda _desc: fake_pipe)
+
+    ready_calls: list[tuple[bool, str | None]] = []
+    rec = PortalScreenCastRecorder()
+    rec._bus = _FakeBus()
+    rec._session_handle = "/org/freedesktop/portal/desktop/session/test/1"
+    rec._config = RecordingConfig(output_path=tmp_path / "pipe.mp4", fps=30)
+    rec._out_path = tmp_path / "pipe.mp4"
+    rec._fps = 30
+    rec._starting = True
+    rec._pending_on_ready = lambda ok, err: ready_calls.append((ok, err))
+
+    rec._start_gstreamer(42, (1280, 720))
+
+    assert ready_calls == [(True, None)]
+    assert rec.is_recording is True
+    assert isinstance(fake_pipe.src.props_set["fd"], int)
+    assert fake_pipe.src.props_set["fd"] >= 0
+    assert fake_pipe.src.props_set["path"] == "42"
+    assert fake_pipe.sink.props_set["location"] == str(tmp_path / "pipe.mp4")
+
+    opened_fd = int(fake_pipe.src.props_set["fd"])
+    # Simulate unexpected EOS on stream: stops cleanly without deadlock or double-close
+    rec._on_gst_eos(fake_pipe.bus, None)
+    assert rec.is_recording is False
+    assert fake_pipe.events == []
+    with pytest.raises(OSError):
+        os.fstat(opened_fd)
 
 
 def test_gtk_window_capture_preserves_window_background() -> None:

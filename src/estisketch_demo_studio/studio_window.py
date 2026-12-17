@@ -1254,12 +1254,19 @@ class DemoStudioWindow(Gtk.Window):
             and not getattr(self._recorder, "is_starting", False)
         )
         if auto_rec and self._is_portal_backend_selected():
-            def _after_portal(ok: bool, _err: str | None) -> None:
+            def _after_portal(ok: bool, err: str | None) -> None:
                 if not ok:
-                    self._reset_idle_ui("Ready", hint="Demo recording cancelled")
+                    if err:
+                        self._reset_idle_ui(
+                            f"Record failed: {err}",
+                            hint=f"Recording failed: {err}",
+                        )
+                    else:
+                        self._reset_idle_ui("Ready", hint="Demo recording cancelled")
                     return
                 self._rec_started_by_playback = True
-                self._execute_playback_action(action)
+                if not self._execute_playback_action(action):
+                    self._stop_recording()
 
             self._start_recording(on_ready=_after_portal)
             return
@@ -1389,6 +1396,8 @@ class DemoStudioWindow(Gtk.Window):
     def _on_stop_clicked(self, _btn: Gtk.Button) -> None:
         if self._cancel_countdown(reset_ui=True):
             return
+        if getattr(self._recorder, "is_starting", False):
+            self._stop_recording()
         if self._controller is not None:
             self._controller.abort()
         else:

@@ -10,8 +10,8 @@ Standalone plugin for **EstiSketch** providing hands-free 3-act promo demo chore
    ```bash
    python3 scripts/build_addon.py
    ```
-   (produces `dist/estisketch-demo-studio-0.1.0-addon.zip`).
-2. In EstiSketch, open **App Menu → Add-on Manager... → Installed Add-ons → Install from Archive / .py...** and select `dist/estisketch-demo-studio-0.1.0-addon.zip`.
+   (produces `dist/estisketch-demo-studio-1.0.0-addon.zip`).
+2. In EstiSketch, open **App Menu → Add-on Manager... → Installed Add-ons → Install from Archive / .py...** and select `dist/estisketch-demo-studio-1.0.0-addon.zip`.
 
 ### Local development (symlink into EstiSketch user plugins)
 

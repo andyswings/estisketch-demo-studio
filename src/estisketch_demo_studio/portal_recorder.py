@@ -316,7 +316,7 @@ class PortalScreenCastRecorder:
             "Response",
             req_path,
             None,
-            Gio.DBusSignalFlags.NO_MATCH_RULE,
+            Gio.DBusSignalFlags.NONE,
             _on_signal,
         )
         self._sub_ids.append(int(sub_id))
@@ -462,7 +462,7 @@ class PortalScreenCastRecorder:
                 None,
             )
             fd_index = int(res.unpack()[0])
-            fd = out_fd_list.steal(fd_index)
+            fd = int(out_fd_list.get(fd_index))
         except Exception as exc:
             self._fail_startup(f"Failed to open PipeWire stream: {exc}")
             return
@@ -487,8 +487,9 @@ class PortalScreenCastRecorder:
         gst_bus = pipeline.get_bus()
         gst_bus.add_signal_watch()
         sig_err = gst_bus.connect("message::error", self._on_gst_error)
+        sig_eos = gst_bus.connect("message::eos", self._on_gst_eos)
         self._gst_bus = gst_bus
-        self._gst_sig_ids = [int(sig_err)]
+        self._gst_sig_ids = [int(sig_err), int(sig_eos)]
 
         ret = pipeline.set_state(Gst.State.PLAYING)
         if ret == Gst.StateChangeReturn.FAILURE:
@@ -535,6 +536,10 @@ class PortalScreenCastRecorder:
         err, _dbg = msg.parse_error()
         err_msg = str(err)
         self.stop(error_override=err_msg)
+
+    def _on_gst_eos(self, _bus: Any, _msg: Any) -> None:
+        if self._recording:
+            self.stop(wait_eos=False)
 
     def _cleanup_gst_bus(self) -> None:
         if self._gst_bus is not None:
@@ -610,7 +615,12 @@ class PortalScreenCastRecorder:
         """Pause is unsupported on live PipeWire streams; returns current state."""
         return self.get_state()
 
-    def stop(self, *, error_override: str | None = None) -> RecorderState:
+    def stop(
+        self,
+        *,
+        error_override: str | None = None,
+        wait_eos: bool = True,
+    ) -> RecorderState:
         """Finalize GStreamer pipeline (EOS) and close PipeWire/Portal session."""
         if self._clock_timer_id is not None:
             from gi.repository import GLib  # noqa: E402
@@ -640,7 +650,7 @@ class PortalScreenCastRecorder:
             from gi.repository import Gst  # noqa: E402
 
             self._cleanup_gst_bus()
-            if err is None:
+            if err is None and wait_eos:
                 try:
                     pipeline.send_event(Gst.Event.new_eos())
                     bus = pipeline.get_bus()
