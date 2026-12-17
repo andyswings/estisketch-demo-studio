@@ -45,7 +45,9 @@ def test_build_addon_archive_contents(tmp_path: Path) -> None:
         "src/estisketch_demo_studio/pro_helpers.py",
         "src/estisketch_demo_studio/replay.py",
         "src/estisketch_demo_studio/scenarios.py",
+        "src/estisketch_demo_studio/screen_recorder.py",
         "src/estisketch_demo_studio/studio_window.py",
+        "src/estisketch_demo_studio/video_encoder.py",
     }
 
     with zipfile.ZipFile(zip_path, "r") as zf:

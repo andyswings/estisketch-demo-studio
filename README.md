@@ -35,6 +35,7 @@ pip install -e .
   - **Live Speed Control**: Drag the speed slider (`0.1×` – `4.0×`) or click quick speed presets while recording. Default pacing (`1.0×`) is tuned for comfortable real-time viewing.
   - **Realistic Object Placement**: Optionally place default walls, doors, windows, rooms, stairs, and fixtures first, then select them and apply target properties/finishes via the Properties Dock.
   - **Per-Act Target Durations & Clean Capture Mode**: Configure target seconds for each act and hide canvas status pills so the recorded window stays spotless.
+  - **Built-in Screen Recorder (FFmpeg)**: Capture the full EstiSketch window (menus, docks, 2D/3D viewport) directly to `.mp4` (H.264) or `.webm` (VP9) in `Match Window`, 720p, 1080p, 1440p, or 4K at 24/30/60 fps with quality presets and optional auto-record during demo playback (requires `ffmpeg` on `PATH`).
   - **Timing Export**: Copy timestamp breakdowns or export recorded/planned timings as `.json`, `.csv`, `.txt` (with YouTube chapters), or `.srt`.
 - **CLI Mode**:
   ```bash

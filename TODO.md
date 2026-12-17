@@ -5,4 +5,4 @@
 ## High Priority Features
 
 - [ ] Key frame system. (kind of like recording macros in a spreadsheet application.) User should be able to add keyframes as they build and navigate the 3D model. Then later they should be able to render the model as a video. (We need to brainstorm the best way to implement this.)
-- [ ] Add a built in screen recorder that uses FFMPEG to record the screen and save it as a video file. This recorder should support recording the screen in various resolutions and frame rates. (We need to brainstorm the best way to implement this.) This would be simpler that having to open and start another app every time and would allow for easier workflow. 
+- [x] Add a built in screen recorder that uses FFMPEG to record the screen and save it as a video file. This recorder should support recording the screen in various resolutions and frame rates. (We need to brainstorm the best way to implement this.) This would be simpler that having to open and start another app every time and would allow for easier workflow. 

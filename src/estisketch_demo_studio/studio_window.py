@@ -42,6 +42,19 @@ from .scenarios import (  # noqa: E402
     get_scenario,
     list_pro_walkthrough_scenarios,
 )
+from .screen_recorder import (  # noqa: E402
+    FORMAT_PRESETS,
+    FPS_PRESETS,
+    GtkWindowFrameCapture,
+    QUALITY_PRESETS,
+    RESOLUTION_PRESETS,
+    RecorderState,
+    RecordingConfig,
+    ScreenRecorderController,
+    default_recording_path,
+    normalize_output_extension,
+)
+from .video_encoder import FFmpegEncodeError, find_ffmpeg  # noqa: E402
 
 _SPEED_PRESETS: tuple[float, ...] = (0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
 
@@ -97,10 +110,19 @@ class DemoStudioWindow(Gtk.Window):
         self._countdown = StartCountdown()
         self._countdown_timer_id: int | None = None
         self._was_auto_minimized: bool = False
+        self._recorder_capture = GtkWindowFrameCapture(self._app)
+        self._recorder = ScreenRecorderController(
+            self._recorder_capture,
+            on_state_changed=self._on_recorder_state_changed,
+        )
+        self._rec_output_path: Path | None = None
+        self._rec_started_by_playback: bool = False
 
         self._build_ui()
         self._attach_shortcuts()
         self.connect("close-request", self._on_close_request)
+        self._refresh_recorder_path_label()
+        self._refresh_recorder_availability()
 
         if initial_controller is not None:
             self._bind_existing_controller(initial_controller)
@@ -133,7 +155,9 @@ class DemoStudioWindow(Gtk.Window):
         root.append(header)
 
         subtitle = Gtk.Label(
-            label="Drag this window outside your screen-recorder crop for clean capture."
+            label=(
+                "Record the EstiSketch window directly or drag Studio aside for external capture."
+            )
         )
         subtitle.set_xalign(0.0)
         subtitle.set_wrap(True)
@@ -143,6 +167,7 @@ class DemoStudioWindow(Gtk.Window):
         root.append(self._build_plan_section())
         root.append(self._build_pro_walkthroughs_section())
         root.append(self._build_transport_section())
+        root.append(self._build_recorder_section())
         root.append(self._build_speed_timing_section())
         root.append(self._build_options_section())
         root.append(self._build_timestamps_section())
@@ -487,6 +512,110 @@ class DemoStudioWindow(Gtk.Window):
             self._jump_buttons.append(jbtn)
             jump_row.append(jbtn)
         box.append(jump_row)
+
+        return frame
+
+    def _build_recorder_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Screen Recorder")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        frame.set_child(box)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_row.set_homogeneous(True)
+
+        self._rec_toggle_btn = Gtk.Button(label="Record")
+        self._rec_toggle_btn.add_css_class("suggested-action")
+        self._rec_toggle_btn.set_tooltip_text(
+            "Record the full EstiSketch window (menus, docks, 2D/3D view) via FFmpeg"
+        )
+        self._rec_toggle_btn.connect("clicked", self._on_rec_toggle_clicked)
+        btn_row.append(self._rec_toggle_btn)
+
+        self._rec_pause_btn = Gtk.Button(label="Pause Rec")
+        self._rec_pause_btn.set_sensitive(False)
+        self._rec_pause_btn.set_tooltip_text("Pause or resume active screen recording")
+        self._rec_pause_btn.connect("clicked", self._on_rec_pause_clicked)
+        btn_row.append(self._rec_pause_btn)
+        box.append(btn_row)
+
+        grid = Gtk.Grid(row_spacing=6, column_spacing=8)
+
+        res_lbl = Gtk.Label(label="Resolution:")
+        res_lbl.set_xalign(0.0)
+        grid.attach(res_lbl, 0, 0, 1, 1)
+        self._rec_res_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new([lbl for lbl, _ in RESOLUTION_PRESETS])
+        )
+        self._rec_res_dropdown.set_selected(0)
+        self._rec_res_dropdown.set_hexpand(True)
+        grid.attach(self._rec_res_dropdown, 1, 0, 1, 1)
+
+        fps_lbl = Gtk.Label(label="FPS:")
+        fps_lbl.set_xalign(0.0)
+        grid.attach(fps_lbl, 2, 0, 1, 1)
+        self._rec_fps_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new([f"{fps} fps" for fps in FPS_PRESETS])
+        )
+        self._rec_fps_dropdown.set_selected(1)
+        grid.attach(self._rec_fps_dropdown, 3, 0, 1, 1)
+
+        fmt_lbl = Gtk.Label(label="Format:")
+        fmt_lbl.set_xalign(0.0)
+        grid.attach(fmt_lbl, 0, 1, 1, 1)
+        self._rec_format_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new([lbl for lbl, _, _ in FORMAT_PRESETS])
+        )
+        self._rec_format_dropdown.set_selected(0)
+        self._rec_format_dropdown.set_hexpand(True)
+        self._rec_format_dropdown.connect("notify::selected", self._on_rec_format_selected)
+        grid.attach(self._rec_format_dropdown, 1, 1, 1, 1)
+
+        qual_lbl = Gtk.Label(label="Quality:")
+        qual_lbl.set_xalign(0.0)
+        grid.attach(qual_lbl, 2, 1, 1, 1)
+        self._rec_quality_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new([lbl for lbl, _ in QUALITY_PRESETS])
+        )
+        self._rec_quality_dropdown.set_selected(0)
+        grid.attach(self._rec_quality_dropdown, 3, 1, 1, 1)
+        box.append(grid)
+
+        path_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._rec_path_label = Gtk.Label(label="")
+        self._rec_path_label.set_xalign(0.0)
+        self._rec_path_label.set_hexpand(True)
+        self._rec_path_label.set_ellipsize(3)
+        self._rec_path_label.add_css_class("dim-label")
+        path_row.append(self._rec_path_label)
+
+        self._rec_browse_btn = Gtk.Button(label="Save As...")
+        self._rec_browse_btn.set_tooltip_text("Choose output video filename")
+        self._rec_browse_btn.connect("clicked", self._on_rec_browse_clicked)
+        path_row.append(self._rec_browse_btn)
+        box.append(path_row)
+
+        self._rec_auto_with_playback_check = Gtk.CheckButton(
+            label="Record automatically during demo playback"
+        )
+        self._rec_auto_with_playback_check.set_active(False)
+        box.append(self._rec_auto_with_playback_check)
+
+        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._rec_status_label = Gtk.Label(label="")
+        self._rec_status_label.set_xalign(0.0)
+        self._rec_status_label.set_hexpand(True)
+        self._rec_status_label.set_wrap(True)
+        self._rec_status_label.add_css_class("dim-label")
+        status_row.append(self._rec_status_label)
+
+        self._rec_clock_label = Gtk.Label(label="00:00.0")
+        self._rec_clock_label.add_css_class("monospace")
+        status_row.append(self._rec_clock_label)
+        box.append(status_row)
 
         return frame
 
@@ -843,6 +972,9 @@ class DemoStudioWindow(Gtk.Window):
             return
         if self._controller is None or not self._controller.get_progress_state().running:
             self._reset_idle_ui("Ready")
+        elif self._rec_auto_with_playback_check.get_active() and not self._recorder.is_recording:
+            if self._start_recording():
+                self._rec_started_by_playback = True
 
     def _schedule_playback(self, action: Callable[[], None]) -> None:
         self._cancel_countdown(reset_ui=False)
@@ -954,6 +1086,8 @@ class DemoStudioWindow(Gtk.Window):
         if self._controller is not None:
             self._controller.abort()
         else:
+            if self._rec_started_by_playback and self._recorder.is_recording:
+                self._stop_recording()
             self._reset_idle_ui("Ready")
 
     def _on_jump_to_act(self, act_number: int) -> None:
@@ -1075,6 +1209,11 @@ class DemoStudioWindow(Gtk.Window):
                         format_timestamp_report(recs)
                     )
                     self._timestamps_expander.set_expanded(True)
+
+        if (state.finished or state.aborted) and self._rec_started_by_playback:
+            self._rec_started_by_playback = False
+            if self._recorder.is_recording:
+                self._recorder.stop()
 
         if (state.finished or state.aborted) and self._was_auto_minimized:
             self._was_auto_minimized = False
@@ -1212,8 +1351,165 @@ class DemoStudioWindow(Gtk.Window):
 
         dlg.save(self, None, _on_done, None)
 
+    def _selected_rec_resolution(self) -> tuple[int, int] | None:
+        idx = int(self._rec_res_dropdown.get_selected())
+        if 0 <= idx < len(RESOLUTION_PRESETS):
+            return RESOLUTION_PRESETS[idx][1]
+        return None
+
+    def _selected_rec_fps(self) -> int:
+        idx = int(self._rec_fps_dropdown.get_selected())
+        if 0 <= idx < len(FPS_PRESETS):
+            return int(FPS_PRESETS[idx])
+        return 30
+
+    def _selected_rec_codec_and_ext(self) -> tuple[str, str]:
+        idx = int(self._rec_format_dropdown.get_selected())
+        if 0 <= idx < len(FORMAT_PRESETS):
+            _, codec, ext = FORMAT_PRESETS[idx]
+            return codec, ext
+        return "h264", ".mp4"
+
+    def _selected_rec_quality(self) -> str:
+        idx = int(self._rec_quality_dropdown.get_selected())
+        if 0 <= idx < len(QUALITY_PRESETS):
+            return QUALITY_PRESETS[idx][1]
+        return "high"
+
+    def _refresh_recorder_path_label(self) -> None:
+        _codec, ext = self._selected_rec_codec_and_ext()
+        if self._rec_output_path is not None:
+            self._rec_path_label.set_text(self._rec_output_path.name)
+            self._rec_path_label.set_tooltip_text(str(self._rec_output_path))
+        else:
+            self._rec_path_label.set_text(f"Auto (~/Videos/estisketch_demo_\u2026{ext})")
+            self._rec_path_label.set_tooltip_text(
+                "Saves a timestamped recording in ~/Videos (or ~)"
+            )
+
+    def _refresh_recorder_availability(self) -> None:
+        has_ffmpeg = find_ffmpeg() is not None
+        if not has_ffmpeg:
+            self._rec_toggle_btn.set_sensitive(False)
+            self._rec_auto_with_playback_check.set_sensitive(False)
+            self._rec_status_label.set_text(
+                "FFmpeg not found \u2014 install ffmpeg to enable recording"
+            )
+            return
+        self._rec_toggle_btn.set_sensitive(True)
+        self._rec_auto_with_playback_check.set_sensitive(True)
+        if not self._recorder.is_recording and not self._rec_status_label.get_text():
+            self._rec_status_label.set_text("FFmpeg ready")
+
+    def _current_recording_config(self) -> RecordingConfig:
+        codec, ext = self._selected_rec_codec_and_ext()
+        out_path = (
+            normalize_output_extension(self._rec_output_path, codec)
+            if self._rec_output_path is not None
+            else default_recording_path(extension=ext)
+        )
+        return RecordingConfig(
+            output_path=out_path,
+            resolution=self._selected_rec_resolution(),
+            fps=self._selected_rec_fps(),
+            codec=codec,
+            quality=self._selected_rec_quality(),
+        )
+
+    def _start_recording(self) -> bool:
+        try:
+            self._recorder.start(self._current_recording_config())
+            return True
+        except (FFmpegEncodeError, RuntimeError, ValueError, OSError) as exc:
+            self._rec_status_label.set_text(f"Recording failed: {exc}")
+            return False
+
+    def _stop_recording(self) -> None:
+        self._rec_started_by_playback = False
+        self._recorder.stop()
+
+    def _on_rec_toggle_clicked(self, _btn: Gtk.Button) -> None:
+        if self._recorder.is_recording:
+            self._stop_recording()
+        else:
+            self._start_recording()
+
+    def _on_rec_pause_clicked(self, _btn: Gtk.Button) -> None:
+        if self._recorder.is_recording:
+            self._recorder.toggle_pause()
+
+    def _on_rec_format_selected(self, _dd: Gtk.DropDown, _pspec: object) -> None:
+        if self._rec_output_path is not None:
+            codec, _ext = self._selected_rec_codec_and_ext()
+            self._rec_output_path = normalize_output_extension(self._rec_output_path, codec)
+        self._refresh_recorder_path_label()
+
+    def _on_rec_browse_clicked(self, _btn: Gtk.Button) -> None:
+        codec, ext = self._selected_rec_codec_and_ext()
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Save Screen Recording")
+        dlg.set_modal(True)
+        initial = (
+            self._rec_output_path.name
+            if self._rec_output_path is not None
+            else default_recording_path(extension=ext).name
+        )
+        dlg.set_initial_name(initial)
+
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        for name, pattern in (("MP4 Video (*.mp4)", "*.mp4"), ("WebM Video (*.webm)", "*.webm")):
+            flt = Gtk.FileFilter()
+            flt.set_name(name)
+            flt.add_pattern(pattern)
+            store.append(flt)
+        dlg.set_filters(store)
+
+        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            try:
+                gfile = obj.save_finish(result)
+            except Exception:
+                return
+            chosen = gfile.get_path() if gfile is not None else None
+            if not chosen:
+                return
+            self._rec_output_path = normalize_output_extension(Path(chosen), codec)
+            self._refresh_recorder_path_label()
+
+        dlg.save(self, None, _on_done, None)
+
+    def _on_recorder_state_changed(self, state: RecorderState) -> None:
+        if state.recording:
+            self._rec_toggle_btn.set_label("Stop Recording")
+            self._rec_toggle_btn.remove_css_class("suggested-action")
+            self._rec_toggle_btn.add_css_class("destructive-action")
+            self._rec_pause_btn.set_sensitive(True)
+            self._rec_pause_btn.set_label("Resume Rec" if state.paused else "Pause Rec")
+        else:
+            self._rec_started_by_playback = False
+            self._rec_toggle_btn.set_label("Record")
+            self._rec_toggle_btn.remove_css_class("destructive-action")
+            self._rec_toggle_btn.add_css_class("suggested-action")
+            self._rec_pause_btn.set_sensitive(False)
+            self._rec_pause_btn.set_label("Pause Rec")
+
+        for widget in (
+            self._rec_res_dropdown,
+            self._rec_fps_dropdown,
+            self._rec_format_dropdown,
+            self._rec_quality_dropdown,
+            self._rec_browse_btn,
+        ):
+            widget.set_sensitive(not state.recording)
+
+        self._rec_clock_label.set_text(format_timestamp(state.elapsed_sec))
+        self._rec_status_label.set_text(state.status_message)
+        if not state.recording and find_ffmpeg() is None:
+            self._rec_toggle_btn.set_sensitive(False)
+            self._rec_auto_with_playback_check.set_sensitive(False)
+
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._cancel_countdown(reset_ui=False)
+        self._recorder.dispose()
         if self._controller is not None:
             self._controller.abort()
             self._controller = None
