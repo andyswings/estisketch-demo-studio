@@ -41,6 +41,8 @@ def test_build_addon_archive_contents(tmp_path: Path) -> None:
         "pyproject.toml",
         "README.md",
         "src/estisketch_demo_studio/__init__.py",
+        "src/estisketch_demo_studio/keyframe_player.py",
+        "src/estisketch_demo_studio/keyframes.py",
         "src/estisketch_demo_studio/plugin.py",
         "src/estisketch_demo_studio/pro_helpers.py",
         "src/estisketch_demo_studio/replay.py",

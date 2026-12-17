@@ -56,6 +56,17 @@ class DemoStudioPlugin:
                 context="2D",
             )
         )
+        context.register_shortcut(
+            ShortcutSpec(
+                key="k",
+                ctrl=True,
+                alt=True,
+                callback=self.add_keyframe_from_shortcut,
+                label="Add Keyframe",
+                category="Plugins",
+                context="2D",
+            )
+        )
         if context.app is not None:
             setattr(context.app, "_demo_studio_launcher", self.launch_cli_demo)
 
@@ -79,6 +90,14 @@ class DemoStudioPlugin:
         )
         self._studio_window = win
         win.present()
+
+    def add_keyframe_from_shortcut(self) -> None:
+        """Open Demo Studio if needed and capture a keyframe from the current view."""
+        self.open_studio_window()
+        if self._studio_window is not None and hasattr(
+            self._studio_window, "add_keyframe_from_current_view"
+        ):
+            self._studio_window.add_keyframe_from_current_view(switch_to_tab=False)
 
     def launch_cli_demo(
         self,

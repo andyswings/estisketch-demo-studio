@@ -14,6 +14,17 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch.Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 
+from .keyframes import (  # noqa: E402
+    EASING_MODES,
+    Keyframe,
+    KeyframeTimeline,
+    TRANSITION_MODES,
+)
+from .keyframe_player import (  # noqa: E402
+    KeyframePlaybackState,
+    KeyframePlayer,
+    capture_keyframe_from_app,
+)
 from .pro_helpers import ProAvailability, detect_pro_availability  # noqa: E402
 from .replay import (  # noqa: E402
     ActTimingRecord,
@@ -57,6 +68,16 @@ from .screen_recorder import (  # noqa: E402
 from .video_encoder import FFmpegEncodeError, find_ffmpeg  # noqa: E402
 
 _SPEED_PRESETS: tuple[float, ...] = (0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0)
+_EASING_LABELS: tuple[tuple[str, str], ...] = (
+    ("Ease In/Out", "ease_in_out"),
+    ("Linear", "linear"),
+    ("Ease In", "ease_in"),
+    ("Ease Out", "ease_out"),
+)
+_TRANSITION_LABELS: tuple[tuple[str, str], ...] = (
+    ("Animate New", "animate"),
+    ("Cut", "cut"),
+)
 
 
 def summarize_plan_file(plan_path: str | Path) -> str:
@@ -117,12 +138,22 @@ class DemoStudioWindow(Gtk.Window):
         )
         self._rec_output_path: Path | None = None
         self._rec_started_by_playback: bool = False
+        self._timeline = KeyframeTimeline()
+        self._keyframe_player = KeyframePlayer(
+            self._app,
+            self._timeline,
+            frame_capture=self._recorder_capture,
+            on_state_changed=self._on_kf_playback_state_changed,
+        )
+        self._selected_kf_index: int | None = None
+        self._syncing_kf_editor: bool = False
 
         self._build_ui()
         self._attach_shortcuts()
         self.connect("close-request", self._on_close_request)
         self._refresh_recorder_path_label()
         self._refresh_recorder_availability()
+        self._refresh_keyframes_ui()
 
         if initial_controller is not None:
             self._bind_existing_controller(initial_controller)
@@ -164,13 +195,29 @@ class DemoStudioWindow(Gtk.Window):
         subtitle.add_css_class("dim-label")
         root.append(subtitle)
 
-        root.append(self._build_plan_section())
-        root.append(self._build_pro_walkthroughs_section())
-        root.append(self._build_transport_section())
+        self._mode_stack = Gtk.Stack()
+        self._mode_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self._mode_stack.set_vhomogeneous(False)
+
+        switcher = Gtk.StackSwitcher()
+        switcher.set_stack(self._mode_stack)
+        switcher.set_halign(Gtk.Align.CENTER)
+        root.append(switcher)
+        root.append(self._mode_stack)
+
+        replay_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        replay_box.append(self._build_plan_section())
+        replay_box.append(self._build_pro_walkthroughs_section())
+        replay_box.append(self._build_transport_section())
+        replay_box.append(self._build_speed_timing_section())
+        replay_box.append(self._build_options_section())
+        replay_box.append(self._build_timestamps_section())
+        self._mode_stack.add_titled(replay_box, "replay", "Demo Replay")
+
+        keyframes_box = self._build_keyframes_section()
+        self._mode_stack.add_titled(keyframes_box, "keyframes", "Keyframes")
+
         root.append(self._build_recorder_section())
-        root.append(self._build_speed_timing_section())
-        root.append(self._build_options_section())
-        root.append(self._build_timestamps_section())
 
     def _build_plan_section(self) -> Gtk.Frame:
         frame = Gtk.Frame(label="Floor Plan")
@@ -767,14 +814,205 @@ class DemoStudioWindow(Gtk.Window):
         self._timestamps_expander = expander
         return expander
 
+    def _build_keyframes_section(self) -> Gtk.Box:
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+
+        seq_frame = Gtk.Frame(label="Keyframe Sequence")
+        seq_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        seq_box.set_margin_start(10)
+        seq_box.set_margin_end(10)
+        seq_box.set_margin_top(8)
+        seq_box.set_margin_bottom(8)
+        seq_frame.set_child(seq_box)
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        top_row.set_homogeneous(True)
+        self._kf_add_btn = Gtk.Button(label="Add Keyframe")
+        self._kf_add_btn.add_css_class("suggested-action")
+        self._kf_add_btn.set_tooltip_text(
+            "Capture current 2D/3D camera, view settings, and model state (Ctrl+Alt+K)"
+        )
+        self._kf_add_btn.connect("clicked", lambda _b: self.add_keyframe_from_current_view())
+        top_row.append(self._kf_add_btn)
+
+        self._kf_update_btn = Gtk.Button(label="Update")
+        self._kf_update_btn.set_tooltip_text(
+            "Overwrite selected keyframe camera and model state with current view"
+        )
+        self._kf_update_btn.connect("clicked", self._on_kf_update_clicked)
+        top_row.append(self._kf_update_btn)
+
+        self._kf_delete_btn = Gtk.Button(label="Delete")
+        self._kf_delete_btn.add_css_class("destructive-action")
+        self._kf_delete_btn.connect("clicked", self._on_kf_delete_clicked)
+        top_row.append(self._kf_delete_btn)
+        seq_box.append(top_row)
+
+        self._kf_include_model_check = Gtk.CheckButton(
+            label="Include model snapshot (animates new elements between keyframes)"
+        )
+        self._kf_include_model_check.set_active(True)
+        seq_box.append(self._kf_include_model_check)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_min_content_height(150)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._kf_list_box = Gtk.ListBox()
+        self._kf_list_box.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._kf_list_box.connect("row-selected", self._on_kf_row_selected)
+        self._kf_list_box.connect("row-activated", self._on_kf_row_activated)
+        scroll.set_child(self._kf_list_box)
+        seq_box.append(scroll)
+
+        order_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        order_row.set_homogeneous(True)
+        self._kf_jump_btn = Gtk.Button(label="Jump To")
+        self._kf_jump_btn.connect("clicked", self._on_kf_jump_clicked)
+        order_row.append(self._kf_jump_btn)
+
+        self._kf_up_btn = Gtk.Button(label="Move Up")
+        self._kf_up_btn.connect("clicked", lambda _b: self._on_kf_move(-1))
+        order_row.append(self._kf_up_btn)
+
+        self._kf_down_btn = Gtk.Button(label="Move Down")
+        self._kf_down_btn.connect("clicked", lambda _b: self._on_kf_move(1))
+        order_row.append(self._kf_down_btn)
+        seq_box.append(order_row)
+        outer.append(seq_frame)
+
+        edit_frame = Gtk.Frame(label="Selected Keyframe Properties")
+        edit_grid = Gtk.Grid(row_spacing=6, column_spacing=8)
+        edit_grid.set_margin_start(10)
+        edit_grid.set_margin_end(10)
+        edit_grid.set_margin_top(8)
+        edit_grid.set_margin_bottom(8)
+        edit_frame.set_child(edit_grid)
+
+        lbl_name = Gtk.Label(label="Label:")
+        lbl_name.set_xalign(0.0)
+        edit_grid.attach(lbl_name, 0, 0, 1, 1)
+        self._kf_label_entry = Gtk.Entry()
+        self._kf_label_entry.set_hexpand(True)
+        self._kf_label_entry.connect("changed", self._on_kf_editor_changed)
+        edit_grid.attach(self._kf_label_entry, 1, 0, 3, 1)
+
+        lbl_dur = Gtk.Label(label="Transition (s):")
+        lbl_dur.set_xalign(0.0)
+        edit_grid.attach(lbl_dur, 0, 1, 1, 1)
+        self._kf_duration_spin = Gtk.SpinButton.new_with_range(0.0, 60.0, 0.25)
+        self._kf_duration_spin.set_digits(2)
+        self._kf_duration_spin.connect("value-changed", self._on_kf_editor_changed)
+        edit_grid.attach(self._kf_duration_spin, 1, 1, 1, 1)
+
+        lbl_hold = Gtk.Label(label="Hold (s):")
+        lbl_hold.set_xalign(0.0)
+        edit_grid.attach(lbl_hold, 2, 1, 1, 1)
+        self._kf_hold_spin = Gtk.SpinButton.new_with_range(0.0, 60.0, 0.25)
+        self._kf_hold_spin.set_digits(2)
+        self._kf_hold_spin.connect("value-changed", self._on_kf_editor_changed)
+        edit_grid.attach(self._kf_hold_spin, 3, 1, 1, 1)
+
+        lbl_ease = Gtk.Label(label="Easing:")
+        lbl_ease.set_xalign(0.0)
+        edit_grid.attach(lbl_ease, 0, 2, 1, 1)
+        self._kf_easing_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new([lbl for lbl, _ in _EASING_LABELS])
+        )
+        self._kf_easing_dropdown.set_hexpand(True)
+        self._kf_easing_dropdown.connect("notify::selected", self._on_kf_editor_changed)
+        edit_grid.attach(self._kf_easing_dropdown, 1, 2, 1, 1)
+
+        lbl_trans = Gtk.Label(label="Model:")
+        lbl_trans.set_xalign(0.0)
+        edit_grid.attach(lbl_trans, 2, 2, 1, 1)
+        self._kf_transition_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new([lbl for lbl, _ in _TRANSITION_LABELS])
+        )
+        self._kf_transition_dropdown.set_hexpand(True)
+        self._kf_transition_dropdown.connect("notify::selected", self._on_kf_editor_changed)
+        edit_grid.attach(self._kf_transition_dropdown, 3, 2, 1, 1)
+
+        self._kf_editor_grid = edit_grid
+        outer.append(edit_frame)
+
+        play_frame = Gtk.Frame(label="Preview & Render Video")
+        play_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        play_box.set_margin_start(10)
+        play_box.set_margin_end(10)
+        play_box.set_margin_top(8)
+        play_box.set_margin_bottom(8)
+        play_frame.set_child(play_box)
+
+        action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        action_row.set_homogeneous(True)
+        self._kf_preview_btn = Gtk.Button(label="Preview")
+        self._kf_preview_btn.connect("clicked", self._on_kf_preview_clicked)
+        action_row.append(self._kf_preview_btn)
+
+        self._kf_render_btn = Gtk.Button(label="Render Video...")
+        self._kf_render_btn.add_css_class("suggested-action")
+        self._kf_render_btn.set_tooltip_text(
+            "Render sequence deterministically using Resolution/FPS/Format below"
+        )
+        self._kf_render_btn.connect("clicked", self._on_kf_render_clicked)
+        action_row.append(self._kf_render_btn)
+        play_box.append(action_row)
+
+        self._kf_progress_bar = Gtk.ProgressBar()
+        self._kf_progress_bar.set_fraction(0.0)
+        play_box.append(self._kf_progress_bar)
+
+        stat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._kf_status_label = Gtk.Label(label="Ready")
+        self._kf_status_label.set_xalign(0.0)
+        self._kf_status_label.set_hexpand(True)
+        self._kf_status_label.set_wrap(True)
+        self._kf_status_label.add_css_class("dim-label")
+        stat_row.append(self._kf_status_label)
+
+        self._kf_total_label = Gtk.Label(label="0 keyframes · 00:00.0")
+        self._kf_total_label.add_css_class("monospace")
+        stat_row.append(self._kf_total_label)
+        play_box.append(stat_row)
+
+        file_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        file_row.set_homogeneous(True)
+        self._kf_load_btn = Gtk.Button(label="Load...")
+        self._kf_load_btn.connect("clicked", self._on_kf_load_clicked)
+        file_row.append(self._kf_load_btn)
+
+        self._kf_save_btn = Gtk.Button(label="Save...")
+        self._kf_save_btn.connect("clicked", self._on_kf_save_clicked)
+        file_row.append(self._kf_save_btn)
+
+        self._kf_clear_btn = Gtk.Button(label="Clear")
+        self._kf_clear_btn.connect("clicked", self._on_kf_clear_clicked)
+        file_row.append(self._kf_clear_btn)
+        play_box.append(file_row)
+
+        outer.append(play_frame)
+        return outer
+
     def _attach_shortcuts(self) -> None:
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.connect("key-pressed", self._on_window_key_pressed)
         self.add_controller(key_ctrl)
 
     def _on_window_key_pressed(
-        self, _ctrl: object, keyval: int, _keycode: int, _state: object
+        self, _ctrl: object, keyval: int, _keycode: int, state: object
     ) -> bool:
+        mods = int(state) if isinstance(state, int) else int(state)
+        ctrl_alt = (
+            Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK
+        )
+        if keyval in (Gdk.KEY_k, Gdk.KEY_K) and (mods & ctrl_alt) == ctrl_alt:
+            self.add_keyframe_from_current_view()
+            return True
+
+        focus = self.get_focus()
+        if isinstance(focus, (Gtk.Editable, Gtk.Text)):
+            return False
+
         if keyval == Gdk.KEY_space:
             self._on_play_pause_clicked(self._play_pause_btn)
             return True
@@ -1507,8 +1745,396 @@ class DemoStudioWindow(Gtk.Window):
             self._rec_toggle_btn.set_sensitive(False)
             self._rec_auto_with_playback_check.set_sensitive(False)
 
+    def add_keyframe_from_current_view(self, *, switch_to_tab: bool = True) -> Keyframe:
+        """Capture current EstiSketch view/model state and append/insert a keyframe."""
+        kf = capture_keyframe_from_app(
+            self._app,
+            self._timeline,
+            include_model=bool(self._kf_include_model_check.get_active()),
+        )
+        insert_idx = (
+            self._selected_kf_index + 1
+            if self._selected_kf_index is not None
+            and 0 <= self._selected_kf_index < len(self._timeline.keyframes)
+            else None
+        )
+        new_idx = self._timeline.add_keyframe(kf, index=insert_idx)
+        self._keyframe_player.invalidate_cache()
+        self._selected_kf_index = new_idx
+        self._refresh_keyframes_ui()
+        if switch_to_tab:
+            self._mode_stack.set_visible_child_name("keyframes")
+        return kf
+
+    def _rebuild_kf_list(self) -> None:
+        self._syncing_kf_editor = True
+        try:
+            while True:
+                child = self._kf_list_box.get_first_child()
+                if child is None:
+                    break
+                self._kf_list_box.remove(child)
+        finally:
+            self._syncing_kf_editor = False
+
+        prev_sid: str | None = None
+        for idx, kf in enumerate(self._timeline.keyframes):
+            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            row_box.set_margin_start(6)
+            row_box.set_margin_end(6)
+            row_box.set_margin_top(4)
+            row_box.set_margin_bottom(4)
+
+            has_diff = kf.snapshot_id is not None and kf.snapshot_id != prev_sid
+            prev_sid = kf.snapshot_id
+            dot = "\u25cf " if has_diff else ""
+            title = Gtk.Label(label=f"{idx + 1}. {dot}{kf.label}")
+            title.set_xalign(0.0)
+            title.set_hexpand(True)
+            title.set_ellipsize(3)
+            row_box.append(title)
+
+            badge = Gtk.Label(label=kf.view_mode.upper())
+            badge.add_css_class("dim-label")
+            row_box.append(badge)
+
+            timing = Gtk.Label(label=f"{kf.duration_sec:.1f}s \u2192 {kf.hold_sec:.1f}s")
+            timing.add_css_class("monospace")
+            timing.add_css_class("dim-label")
+            row_box.append(timing)
+
+            row = Gtk.ListBoxRow()
+            row.set_child(row_box)
+            self._kf_list_box.append(row)
+
+        if self._selected_kf_index is not None and (
+            0 <= self._selected_kf_index < len(self._timeline.keyframes)
+        ):
+            target_row = self._kf_list_box.get_row_at_index(self._selected_kf_index)
+            if target_row is not None:
+                self._syncing_kf_editor = True
+                try:
+                    self._kf_list_box.select_row(target_row)
+                finally:
+                    self._syncing_kf_editor = False
+        else:
+            self._selected_kf_index = None
+
+    def _sync_kf_editor(self) -> None:
+        idx = self._selected_kf_index
+        valid = idx is not None and 0 <= idx < len(self._timeline.keyframes)
+        self._kf_editor_grid.set_sensitive(valid and not self._keyframe_player.is_active)
+        if not valid:
+            self._syncing_kf_editor = True
+            try:
+                self._kf_label_entry.set_text("")
+                self._kf_duration_spin.set_value(2.0)
+                self._kf_hold_spin.set_value(0.5)
+                self._kf_easing_dropdown.set_selected(0)
+                self._kf_transition_dropdown.set_selected(0)
+            finally:
+                self._syncing_kf_editor = False
+            return
+
+        assert idx is not None
+        kf = self._timeline.keyframes[idx]
+        self._syncing_kf_editor = True
+        try:
+            self._kf_label_entry.set_text(kf.label)
+            self._kf_duration_spin.set_value(kf.duration_sec)
+            self._kf_hold_spin.set_value(kf.hold_sec)
+            ease_idx = EASING_MODES.index(kf.easing) if kf.easing in EASING_MODES else 0
+            self._kf_easing_dropdown.set_selected(ease_idx)
+            trans_idx = (
+                TRANSITION_MODES.index(kf.model_transition)
+                if kf.model_transition in TRANSITION_MODES
+                else 0
+            )
+            self._kf_transition_dropdown.set_selected(trans_idx)
+        finally:
+            self._syncing_kf_editor = False
+
+    def _refresh_keyframes_ui(self) -> None:
+        self._rebuild_kf_list()
+        self._sync_kf_editor()
+        self._update_kf_sensitivity()
+        count = len(self._timeline.keyframes)
+        total = self._timeline.total_duration()
+        noun = "keyframe" if count == 1 else "keyframes"
+        self._kf_total_label.set_text(f"{count} {noun} \u00b7 {format_timestamp(total)}")
+
+    def _update_kf_sensitivity(self) -> None:
+        count = len(self._timeline.keyframes)
+        idx = self._selected_kf_index
+        has_sel = idx is not None and 0 <= idx < count
+        active = self._keyframe_player.is_active
+        has_ffmpeg = find_ffmpeg() is not None
+
+        self._kf_add_btn.set_sensitive(not active)
+        self._kf_update_btn.set_sensitive(has_sel and not active)
+        self._kf_delete_btn.set_sensitive(has_sel and not active)
+        self._kf_jump_btn.set_sensitive(has_sel and not active)
+        self._kf_up_btn.set_sensitive(has_sel and idx > 0 and not active)  # type: ignore[operator]
+        self._kf_down_btn.set_sensitive(
+            has_sel and idx < count - 1 and not active  # type: ignore[operator]
+        )
+        self._kf_preview_btn.set_sensitive(
+            (count > 0 and not self._keyframe_player.is_rendering)
+            or self._keyframe_player.is_playing
+        )
+        self._kf_render_btn.set_sensitive(
+            (count > 0 and has_ffmpeg and not self._keyframe_player.is_playing)
+            or self._keyframe_player.is_rendering
+        )
+        self._kf_load_btn.set_sensitive(not active)
+        self._kf_save_btn.set_sensitive(count > 0 and not active)
+        self._kf_clear_btn.set_sensitive(count > 0 and not active)
+        self._kf_editor_grid.set_sensitive(has_sel and not active)
+
+    def _on_kf_row_selected(self, _box: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+        if self._syncing_kf_editor:
+            return
+        self._selected_kf_index = row.get_index() if row is not None else None
+        self._sync_kf_editor()
+        self._update_kf_sensitivity()
+
+    def _on_kf_row_activated(self, _box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        if self._keyframe_player.is_active:
+            return
+        idx = row.get_index()
+        self._selected_kf_index = idx
+        self._keyframe_player.jump_to_keyframe(idx)
+
+    def _on_kf_update_clicked(self, _btn: Gtk.Button) -> None:
+        idx = self._selected_kf_index
+        if idx is None or not (0 <= idx < len(self._timeline.keyframes)):
+            return
+        old_kf = self._timeline.keyframes[idx]
+        captured = capture_keyframe_from_app(
+            self._app,
+            self._timeline,
+            label=old_kf.label,
+            include_model=bool(self._kf_include_model_check.get_active()),
+            duration_sec=old_kf.duration_sec,
+            hold_sec=old_kf.hold_sec,
+            easing=old_kf.easing,
+            model_transition=old_kf.model_transition,
+        )
+        captured.id = old_kf.id
+        self._timeline.keyframes[idx] = captured
+        self._timeline.prune_unused_snapshots()
+        self._keyframe_player.invalidate_cache()
+        self._refresh_keyframes_ui()
+        self._kf_status_label.set_text(f"Updated {captured.label}")
+
+    def _on_kf_delete_clicked(self, _btn: Gtk.Button) -> None:
+        idx = self._selected_kf_index
+        if idx is None or not (0 <= idx < len(self._timeline.keyframes)):
+            return
+        self._timeline.remove_keyframe(idx)
+        self._keyframe_player.invalidate_cache()
+        if not self._timeline.keyframes:
+            self._selected_kf_index = None
+        else:
+            self._selected_kf_index = min(idx, len(self._timeline.keyframes) - 1)
+        self._refresh_keyframes_ui()
+
+    def _on_kf_move(self, delta: int) -> None:
+        idx = self._selected_kf_index
+        if idx is None or not (0 <= idx < len(self._timeline.keyframes)):
+            return
+        new_idx = self._timeline.move_keyframe(idx, idx + delta)
+        self._selected_kf_index = new_idx
+        self._keyframe_player.invalidate_cache()
+        self._refresh_keyframes_ui()
+
+    def _on_kf_jump_clicked(self, _btn: Gtk.Button) -> None:
+        idx = self._selected_kf_index
+        if idx is None or not (0 <= idx < len(self._timeline.keyframes)):
+            return
+        self._keyframe_player.jump_to_keyframe(idx)
+
+    def _on_kf_editor_changed(self, *_args: object) -> None:
+        if self._syncing_kf_editor:
+            return
+        idx = self._selected_kf_index
+        if idx is None or not (0 <= idx < len(self._timeline.keyframes)):
+            return
+        kf = self._timeline.keyframes[idx]
+        lbl = self._kf_label_entry.get_text().strip()
+        if lbl:
+            kf.label = lbl
+        kf.duration_sec = float(self._kf_duration_spin.get_value())
+        kf.hold_sec = float(self._kf_hold_spin.get_value())
+        e_idx = int(self._kf_easing_dropdown.get_selected())
+        if 0 <= e_idx < len(_EASING_LABELS):
+            kf.easing = _EASING_LABELS[e_idx][1]
+        t_idx = int(self._kf_transition_dropdown.get_selected())
+        if 0 <= t_idx < len(_TRANSITION_LABELS):
+            kf.model_transition = _TRANSITION_LABELS[t_idx][1]
+        self._rebuild_kf_list()
+        total = self._timeline.total_duration()
+        count = len(self._timeline.keyframes)
+        noun = "keyframe" if count == 1 else "keyframes"
+        self._kf_total_label.set_text(f"{count} {noun} \u00b7 {format_timestamp(total)}")
+
+    def _on_kf_preview_clicked(self, _btn: Gtk.Button) -> None:
+        if self._keyframe_player.is_playing:
+            self._keyframe_player.stop()
+            return
+        try:
+            self._keyframe_player.play_preview(fps=self._selected_rec_fps())
+        except (RuntimeError, ValueError) as exc:
+            self._kf_status_label.set_text(f"Preview failed: {exc}")
+
+    def _on_kf_render_clicked(self, _btn: Gtk.Button) -> None:
+        if self._keyframe_player.is_rendering:
+            self._keyframe_player.stop()
+            return
+        codec, ext = self._selected_rec_codec_and_ext()
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Render Keyframe Video")
+        dlg.set_modal(True)
+        dlg.set_initial_name(
+            default_recording_path(prefix="estisketch_keyframes", extension=ext).name
+        )
+
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        for name, pattern in (("MP4 Video (*.mp4)", "*.mp4"), ("WebM Video (*.webm)", "*.webm")):
+            flt = Gtk.FileFilter()
+            flt.set_name(name)
+            flt.add_pattern(pattern)
+            store.append(flt)
+        dlg.set_filters(store)
+
+        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            try:
+                gfile = obj.save_finish(result)
+            except Exception:
+                return
+            chosen = gfile.get_path() if gfile is not None else None
+            if not chosen:
+                return
+            cfg = RecordingConfig(
+                output_path=normalize_output_extension(Path(chosen), codec),
+                resolution=self._selected_rec_resolution(),
+                fps=self._selected_rec_fps(),
+                codec=codec,
+                quality=self._selected_rec_quality(),
+            )
+            try:
+                self._keyframe_player.start_render(cfg)
+            except (FFmpegEncodeError, RuntimeError, ValueError, OSError) as exc:
+                self._kf_status_label.set_text(f"Render failed: {exc}")
+
+        dlg.save(self, None, _on_done, None)
+
+    def _on_kf_load_clicked(self, _btn: Gtk.Button) -> None:
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Load Keyframe Sequence")
+        dlg.set_modal(True)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        flt = Gtk.FileFilter()
+        flt.set_name("Demo Studio Keyframes (*.eskdemo.json, *.json)")
+        flt.add_pattern("*.eskdemo.json")
+        flt.add_pattern("*.json")
+        store.append(flt)
+        dlg.set_filters(store)
+
+        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            try:
+                gfile = obj.open_finish(result)
+            except Exception:
+                return
+            chosen = gfile.get_path() if gfile is not None else None
+            if not chosen:
+                return
+            try:
+                loaded = KeyframeTimeline.load(chosen)
+            except (OSError, ValueError) as exc:
+                self._kf_status_label.set_text(f"Load failed: {exc}")
+                return
+            self._timeline = loaded
+            self._keyframe_player.set_timeline(loaded)
+            self._selected_kf_index = 0 if loaded.keyframes else None
+            self._refresh_keyframes_ui()
+            self._kf_status_label.set_text(f"Loaded {Path(chosen).name}")
+
+        dlg.open(self, None, _on_done, None)
+
+    def _on_kf_save_clicked(self, _btn: Gtk.Button) -> None:
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Save Keyframe Sequence")
+        dlg.set_modal(True)
+        dlg.set_initial_name("walkthrough.eskdemo.json")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        flt = Gtk.FileFilter()
+        flt.set_name("Demo Studio Keyframes (*.eskdemo.json, *.json)")
+        flt.add_pattern("*.eskdemo.json")
+        flt.add_pattern("*.json")
+        store.append(flt)
+        dlg.set_filters(store)
+
+        def _on_done(obj: Gtk.FileDialog, result: Gio.AsyncResult, _data: object) -> None:
+            try:
+                gfile = obj.save_finish(result)
+            except Exception:
+                return
+            chosen = gfile.get_path() if gfile is not None else None
+            if not chosen:
+                return
+            target = Path(chosen)
+            if not target.name.endswith(".json"):
+                target = Path(f"{target}.eskdemo.json")
+            try:
+                self._timeline.save(target)
+                self._kf_status_label.set_text(f"Saved {target.name}")
+            except OSError as exc:
+                self._kf_status_label.set_text(f"Save failed: {exc}")
+
+        dlg.save(self, None, _on_done, None)
+
+    def _on_kf_clear_clicked(self, _btn: Gtk.Button) -> None:
+        self._timeline = KeyframeTimeline()
+        self._keyframe_player.set_timeline(self._timeline)
+        self._selected_kf_index = None
+        self._refresh_keyframes_ui()
+        self._kf_status_label.set_text("Cleared keyframes")
+
+    def _on_kf_playback_state_changed(self, state: KeyframePlaybackState) -> None:
+        if state.playing:
+            self._kf_preview_btn.set_label("Stop Preview")
+            self._kf_render_btn.set_label("Render Video...")
+            self._kf_render_btn.remove_css_class("destructive-action")
+            self._kf_render_btn.add_css_class("suggested-action")
+        elif state.rendering:
+            self._kf_preview_btn.set_label("Preview")
+            self._kf_render_btn.set_label("Cancel Render")
+            self._kf_render_btn.remove_css_class("suggested-action")
+            self._kf_render_btn.add_css_class("destructive-action")
+        else:
+            self._kf_preview_btn.set_label("Preview")
+            self._kf_render_btn.set_label("Render Video...")
+            self._kf_render_btn.remove_css_class("destructive-action")
+            self._kf_render_btn.add_css_class("suggested-action")
+
+        if state.rendering and state.total_frames > 0:
+            self._kf_progress_bar.set_fraction(
+                min(1.0, float(state.current_frame) / float(state.total_frames))
+            )
+        elif state.playing and state.total_time > 0.0:
+            self._kf_progress_bar.set_fraction(
+                min(1.0, float(state.current_time) / float(state.total_time))
+            )
+        elif not state.playing and not state.rendering:
+            self._kf_progress_bar.set_fraction(0.0)
+
+        self._kf_status_label.set_text(state.status_message)
+        self._update_kf_sensitivity()
+
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._cancel_countdown(reset_ui=False)
+        self._keyframe_player.stop()
         self._recorder.dispose()
         if self._controller is not None:
             self._controller.abort()
