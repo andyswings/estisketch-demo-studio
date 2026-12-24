@@ -3,7 +3,7 @@
     "plan": "2 Bed 1.5 Bath 1200 sq ft.esk",
     "plan_path": "/home/andrew/Documents/Python_Projects/EstiSketch/examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk",
     "scenario_id": "scenario_ep1_getting_started_2d",
-    "scenario_target_sec": 229.15,
+    "scenario_target_sec": 235.75,
     "speed": 1.0,
     "recorded": true,
     "realistic_object_placement": true,
@@ -13,79 +13,79 @@
       "act3_sec": 16.0
     }
   },
-  "total_runtime_sec": 253.548,
-  "total_runtime_timecode": "04:13.5",
+  "total_runtime_sec": 240.195,
+  "total_runtime_timecode": "04:00.2",
   "act_totals": {
-    "1": 60.615,
-    "2": 132.048,
-    "3": 60.886
+    "1": 53.395,
+    "2": 129.543,
+    "3": 57.257
   },
   "phases": [
     {
       "act": 1,
       "label": "Hook: 2D Floor Plan to Live 3D Showcase",
       "start_sec": 0.0,
-      "end_sec": 17.313,
-      "duration_sec": 17.313,
+      "end_sec": 15.267,
+      "duration_sec": 15.267,
       "start_timecode": "00:00.0",
-      "end_timecode": "00:17.3",
+      "end_timecode": "00:15.3",
       "demo_start_sec": 0.0,
       "demo_end_sec": 14.5
     },
     {
       "act": 1,
       "label": "Welcome Panel & Building Units Setup",
-      "start_sec": 17.313,
-      "end_sec": 60.615,
-      "duration_sec": 43.302,
-      "start_timecode": "00:17.3",
-      "end_timecode": "01:00.6",
+      "start_sec": 15.267,
+      "end_sec": 53.395,
+      "duration_sec": 38.128,
+      "start_timecode": "00:15.3",
+      "end_timecode": "00:53.4",
       "demo_start_sec": 14.5,
       "demo_end_sec": 51.4
     },
     {
       "act": 2,
       "label": "Drawing Exterior Walls, Partitions & Rooms",
-      "start_sec": 60.615,
-      "end_sec": 134.091,
-      "duration_sec": 73.476,
-      "start_timecode": "01:00.6",
-      "end_timecode": "02:14.1",
+      "start_sec": 53.395,
+      "end_sec": 126.926,
+      "duration_sec": 73.531,
+      "start_timecode": "00:53.4",
+      "end_timecode": "02:06.9",
       "demo_start_sec": 51.4,
-      "demo_end_sec": 118.7
+      "demo_end_sec": 123.6
     },
     {
       "act": 2,
       "label": "Doors, Windows, Wall Cleanup & Layout Checks",
-      "start_sec": 134.091,
-      "end_sec": 192.662,
-      "duration_sec": 58.572,
-      "start_timecode": "02:14.1",
-      "end_timecode": "03:12.7",
-      "demo_start_sec": 118.7,
-      "demo_end_sec": 172.4
+      "start_sec": 126.926,
+      "end_sec": 182.939,
+      "duration_sec": 56.012,
+      "start_timecode": "02:06.9",
+      "end_timecode": "03:02.9",
+      "demo_start_sec": 123.6,
+      "demo_end_sec": 179.0
     },
     {
       "act": 3,
       "label": "Dimensions, Notes & Leader Callouts",
-      "start_sec": 192.662,
-      "end_sec": 230.809,
-      "duration_sec": 38.147,
-      "start_timecode": "03:12.7",
-      "end_timecode": "03:50.8",
-      "demo_start_sec": 172.4,
-      "demo_end_sec": 207.7
+      "start_sec": 182.939,
+      "end_sec": 218.666,
+      "duration_sec": 35.728,
+      "start_timecode": "03:02.9",
+      "end_timecode": "03:38.7",
+      "demo_start_sec": 179.0,
+      "demo_end_sec": 214.3
     },
     {
       "act": 3,
       "label": "Outro: Annotated 2D Pan & 3D Flash",
-      "start_sec": 230.809,
-      "end_sec": 253.548,
-      "duration_sec": 22.739,
-      "start_timecode": "03:50.8",
-      "end_timecode": "04:13.5",
-      "demo_start_sec": 207.7,
-      "demo_end_sec": 229.15
+      "start_sec": 218.666,
+      "end_sec": 240.195,
+      "duration_sec": 21.529,
+      "start_timecode": "03:38.7",
+      "end_timecode": "04:00.2",
+      "demo_start_sec": 214.3,
+      "demo_end_sec": 235.75
     }
   ]
 }

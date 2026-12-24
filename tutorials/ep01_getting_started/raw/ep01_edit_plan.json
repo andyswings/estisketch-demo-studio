@@ -1,100 +1,100 @@
 {
   "raw_video": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep01_getting_started/raw/ep01_raw.mp4",
-  "raw_duration_sec": 253.9,
-  "total_timeline_sec": 247.391,
-  "end_card_start_sec": 236.391,
+  "raw_duration_sec": 240.817,
+  "total_timeline_sec": 234.31,
+  "end_card_start_sec": 223.31,
   "end_card_duration_sec": 11.0,
   "title_card_duration_sec": 7.5,
   "segments": [
     {
       "label": "Opener Hook (2D to 3D)",
       "src_start": 0.0,
-      "src_end": 17.313,
+      "src_end": 15.267,
       "speed": 1.0,
       "tl_start": 0.0,
-      "tl_end": 17.313,
-      "tl_dur": 17.313
+      "tl_end": 15.267,
+      "tl_dur": 15.267
     },
     {
       "label": "Welcome Panel & Units Setup",
-      "src_start": 17.313,
-      "src_end": 60.615,
+      "src_start": 15.267,
+      "src_end": 53.395,
       "speed": 1.0,
-      "tl_start": 17.313,
-      "tl_end": 60.615,
-      "tl_dur": 43.302
+      "tl_start": 15.267,
+      "tl_end": 53.395,
+      "tl_dur": 38.128
     },
     {
       "label": "Exterior Walls & Exact Length Input",
-      "src_start": 60.615,
-      "src_end": 85.597,
+      "src_start": 53.395,
+      "src_end": 76.925,
       "speed": 1.0,
-      "tl_start": 60.615,
-      "tl_end": 85.597,
-      "tl_dur": 24.982
+      "tl_start": 53.395,
+      "tl_end": 76.925,
+      "tl_dur": 23.53
     },
     {
       "label": "Interior Partition Walls (1.75x)",
-      "src_start": 85.597,
-      "src_end": 103.966,
+      "src_start": 76.925,
+      "src_end": 94.572,
       "speed": 1.75,
-      "tl_start": 85.597,
-      "tl_end": 96.093,
-      "tl_dur": 10.497
+      "tl_start": 76.925,
+      "tl_end": 87.009,
+      "tl_dur": 10.084
     },
     {
       "label": "Automatic Rooms & Labels",
-      "src_start": 103.966,
-      "src_end": 134.091,
+      "src_start": 94.572,
+      "src_end": 126.926,
       "speed": 1.0,
-      "tl_start": 96.093,
-      "tl_end": 126.219,
-      "tl_dur": 30.125
+      "tl_start": 87.009,
+      "tl_end": 119.363,
+      "tl_dur": 32.354
     },
     {
       "label": "Entry Door & Preset Sizes",
-      "src_start": 134.091,
-      "src_end": 143.462,
+      "src_start": 126.926,
+      "src_end": 135.888,
       "speed": 1.0,
-      "tl_start": 126.219,
-      "tl_end": 135.59,
-      "tl_dur": 9.371
+      "tl_start": 119.363,
+      "tl_end": 128.325,
+      "tl_dur": 8.962
     },
     {
       "label": "Interior Doors & Windows (1.75x)",
-      "src_start": 143.462,
-      "src_end": 164.548,
+      "src_start": 135.888,
+      "src_end": 157.173,
       "speed": 1.75,
-      "tl_start": 135.59,
-      "tl_end": 147.639,
-      "tl_dur": 12.049
+      "tl_start": 128.325,
+      "tl_end": 140.488,
+      "tl_dur": 12.163
     },
     {
       "label": "Wall Cleanup & Layout Checks",
-      "src_start": 164.548,
-      "src_end": 192.662,
+      "src_start": 157.173,
+      "src_end": 182.939,
       "speed": 1.0,
-      "tl_start": 147.639,
-      "tl_end": 175.753,
-      "tl_dur": 28.114
+      "tl_start": 140.488,
+      "tl_end": 166.254,
+      "tl_dur": 25.766
     },
     {
       "label": "Dimensions & Annotations",
-      "src_start": 192.662,
-      "src_end": 230.809,
+      "src_start": 182.939,
+      "src_end": 218.666,
       "speed": 1.0,
-      "tl_start": 175.753,
-      "tl_end": 213.9,
-      "tl_dur": 38.147
+      "tl_start": 166.254,
+      "tl_end": 201.981,
+      "tl_dur": 35.727
     },
     {
       "label": "Outro 2D Pan & 3D Flash",
-      "src_start": 230.809,
-      "src_end": 253.9,
+      "src_start": 218.666,
+      "src_end": 240.595,
       "speed": 1.0,
-      "tl_start": 213.9,
-      "tl_end": 236.991,
-      "tl_dur": 23.091
+      "tl_start": 201.981,
+      "tl_end": 223.91,
+      "tl_dur": 21.929
     }
   ],
   "voiceover_cues": [
@@ -103,47 +103,47 @@
       "text": "Welcome to EstiSketch. In this first episode, we're building a complete 2D floor plan from scratch, using only free, open-source EstiSketch core, and previewing it live in 3D."
     },
     {
-      "start_sec": 18.11,
+      "start_sec": 16.07,
       "text": "When you open EstiSketch, you can launch the Welcome Panel right from the menu. It gives you quick access to recent projects and bundled sample homes you can explore anytime."
     },
     {
-      "start_sec": 29.31,
+      "start_sec": 27.27,
       "text": "Let's start with a blank plan and check our units. In Settings, you can switch cleanly between metric meters, centimeters, millimeters, or imperial feet and inches. We'll leave it on Imperial for this build, and notice there's also a quick units switcher right down on the bottom status bar."
     },
     {
-      "start_sec": 61.41,
+      "start_sec": 54.2,
       "text": "Now let's grab the Draw Walls tool. Click your starting corner, move in the direction you want, and enter an exact length right into the dialog. Here we'll lay out a clean thirty-two by twenty-four foot perimeter\u2014thirty-two across the north, twenty-four down the east, back thirty-two along the south, and twenty-four right back up to close the loop."
     },
     {
-      "start_sec": 86.0,
+      "start_sec": 77.33,
       "text": "Let's speed up slightly while we add the interior partition walls, snapping right to our exterior framing\u2014and leaving one tiny gap so we can fix it automatically in a moment."
     },
     {
-      "start_sec": 96.89,
-      "text": "With our walls enclosed, switch to Draw Rooms and double-click inside each space. EstiSketch detects the boundary automatically, calculates the square footage, and drops in room tags. Then we can give each room a clean name\u2014Kitchen, Living Room, Bedroom, and Bath\u2014straight from the Properties panel."
+      "start_sec": 87.81,
+      "text": "With our walls enclosed, switch to Draw Rooms and double-click inside each space. EstiSketch detects the boundary automatically, calculates the square footage, and drops in room tags. Then we can give each room a clean name\u2014Kitchen, Living Room, Bedroom, Bath, and Office\u2014straight from the Properties panel."
     },
     {
-      "start_sec": 125.02,
+      "start_sec": 118.16,
       "text": "Next, let's place our doors and windows. Start with the Add Doors tool and click the south wall for our front entry. With the door selected, open the preset width dropdown to pick a standard thirty-six inch exterior door."
     },
     {
-      "start_sec": 137.99,
+      "start_sec": 130.72,
       "text": "We'll bump the speed up briefly while dropping in the remaining interior doors and exterior windows around the perimeter."
     },
     {
-      "start_sec": 148.44,
+      "start_sec": 141.29,
       "text": "You can dial in any window width using the same preset dropdown. Now let's run two essential tools from the Tools menu. First, Clean Up and Heal Walls finds that tiny near-miss gap we left at the bath partition and heals it in a single click. Second, Check Architectural Layout scans the plan for clearances and common layout issues."
     },
     {
-      "start_sec": 176.55,
+      "start_sec": 167.05,
       "text": "To make the drawing ready to share, open the Annotation flyout on the toolbar. A continuous Dimension Chain lays out the exterior wall runs in seconds, and individual dimension lines measure interior rooms. You can also drop in a text note for the plan title and attach a leader callout pointing directly to our three-foot entry door."
     },
     {
-      "start_sec": 214.7,
+      "start_sec": 202.78,
       "text": "Let's take a quick pan across our finished, dimensioned 2D floor plan\u2014clean rooms, preset openings, healed walls, and crisp callouts. And with one click on 3D, the entire plan we just drafted comes to life in real time."
     },
     {
-      "start_sec": 236.99,
+      "start_sec": 223.91,
       "text": "Thanks for watching! In Episode 2, we'll tackle multi-story homes, stairs, roofs, and framing. Subscribe so you don't miss it."
     }
   ],
@@ -157,19 +157,19 @@
       "v": 0.12
     },
     {
-      "t": 235.49,
+      "t": 222.41,
       "v": 0.12
     },
     {
-      "t": 236.39,
+      "t": 223.31,
       "v": 0.24
     },
     {
-      "t": 243.59,
+      "t": 230.51,
       "v": 0.26
     },
     {
-      "t": 247.39,
+      "t": 234.31,
       "v": 0.0
     }
   ]

@@ -3935,7 +3935,20 @@ class DemoReplayController:
                 self.viewport_3d.sync_from_canvas()
                 self.viewport_3d.demo_reset_camera_preset("iso")
                 self.viewport_3d.demo_set_render_style("textured")
-                self.viewport_3d.demo_set_auto_hide_roofs(False)
+                hide_ceilings = bool(payload.get("hide_ceilings", False))
+                self.viewport_3d.demo_set_auto_hide_roofs(hide_ceilings)
+                if hide_ceilings:
+                    level_ids = getattr(self.viewport_3d, "_level_ids", None) or []
+                    active_lvl = getattr(self.canvas, "active_level_id", None)
+                    target_lvl = (
+                        active_lvl
+                        if active_lvl and active_lvl in level_ids
+                        else (level_ids[1] if len(level_ids) > 1 else None)
+                    )
+                    if target_lvl:
+                        self.viewport_3d.demo_set_dollhouse_level(target_lvl)
+                else:
+                    self.viewport_3d.demo_set_dollhouse_level(None)
                 self.viewport_3d.demo_set_time_of_day(float(payload.get("time_of_day", 13.5)))
                 self._orbit_applied["configured"] = 1.0
             return True

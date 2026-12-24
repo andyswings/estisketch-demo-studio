@@ -122,6 +122,22 @@ def test_ep1_core_tutorial_registered_and_valid() -> None:
     phases = {s.phase for s in choreo.steps}
     assert len(phases) == 6
 
+    room_double_clicks = [
+        s for s in choreo.steps if s.kind == "ui_click_canvas" and s.payload.get("n_press") == 2
+    ]
+    assert len(room_double_clicks) == 5
+
+    room_labels = {
+        s.payload.get("text")
+        for s in choreo.steps
+        if s.kind == "ui_edit_selected_property" and s.payload.get("object_type") == "room"
+    }
+    assert room_labels == {"Kitchen", "Living Room", "Bedroom", "Bath", "Office"}
+
+    enter_3d_steps = [s for s in choreo.steps if s.kind == "enter_3d"]
+    assert enter_3d_steps
+    assert all(s.payload.get("hide_ceilings") is True for s in enter_3d_steps)
+
 
 def test_auto_record_cli_parser_and_list_scenarios(capsys: pytest.CaptureFixture[str]) -> None:
     """auto_record parser accepts expected flags and --list-scenarios lists Episode 1."""

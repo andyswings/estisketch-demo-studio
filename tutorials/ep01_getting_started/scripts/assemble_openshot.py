@@ -113,15 +113,15 @@ def build_edit_plan(raw_timings_path: Path, raw_video_path: Path) -> dict[str, A
     #   - Exterior walls + exact LengthInputDialog typing: 1.0x
     #   - Interior partition wall placement (repetitive): 1.75x
     #   - Auto room creation & naming in Properties Dock: 1.0x
-    p3_ext_end = p3_s + p3_len * 0.34
-    p3_int_end = p3_s + p3_len * 0.59
+    p3_ext_end = p3_s + p3_len * 0.32
+    p3_int_end = p3_s + p3_len * 0.56
 
     # Exact sub-segment split inside Phase 4 (Doors, Windows & Checks):
     #   - Front door + window_door_sizes.json preset dropdown: 1.0x
     #   - Repetitive interior doors & 5 exterior windows: 1.75x
     #   - Window preset, Wall Cleanup dialog & Layout Checks dialog: 1.0x
     p4_first_door_end = p4_s + p4_len * 0.16
-    p4_rep_end = p4_s + p4_len * 0.52
+    p4_rep_end = p4_s + p4_len * 0.54
 
     raw_segments = [
         {"label": "Opener Hook (2D to 3D)", "start": p1_s, "end": p1_e, "speed": 1.0},
@@ -212,7 +212,7 @@ def build_edit_plan(raw_timings_path: Path, raw_video_path: Path) -> dict[str, A
             "text": (
                 "With our walls enclosed, switch to Draw Rooms and double-click inside each space. "
                 "EstiSketch detects the boundary automatically, calculates the square footage, and drops in "
-                "room tags. Then we can give each room a clean name—Kitchen, Living Room, Bedroom, and Bath—"
+                "room tags. Then we can give each room a clean name—Kitchen, Living Room, Bedroom, Bath, and Office—"
                 "straight from the Properties panel."
             ),
         },

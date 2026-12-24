@@ -2266,7 +2266,7 @@ def scenario_ep1_getting_started_2d(
             DemoStep(act=1, phase=p1, kind="load_plan", duration=0.8, payload={"fit": True, "show_properties": False}),
             DemoStep(act=1, phase=p1, kind="pause", duration=3.5, payload={}),
             DemoStep(act=1, phase=p1, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.44}),
-            DemoStep(act=1, phase=p1, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.0, "keep_view_mode": True}),
+            DemoStep(act=1, phase=p1, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.0, "keep_view_mode": True, "hide_ceilings": True}),
             DemoStep(
                 act=1,
                 phase=p1,
@@ -2274,7 +2274,7 @@ def scenario_ep1_getting_started_2d(
                 duration=6.5,
                 payload={
                     "orbit_dx": 210.0,
-                    "orbit_dy": -16.0,
+                    "orbit_dy": 28.0,
                     "zoom_delta": 0.4,
                     "sun_start": 14.0,
                     "sun_end": 15.5,
@@ -2399,7 +2399,9 @@ def scenario_ep1_getting_started_2d(
             DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (288.0, 84.0), "n_press": 2, "move_duration": 0.48}),
             DemoStep(act=2, phase=p3, kind="pause", duration=1.5, payload={}),
             DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (240.0, 228.0), "n_press": 2, "move_duration": 0.46}),
-            DemoStep(act=2, phase=p3, kind="pause", duration=1.8, payload={}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.5, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (336.0, 228.0), "n_press": 2, "move_duration": 0.46}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.6, payload={}),
             # Label each room via Properties Dock so labels & sq ft read clearly
             DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.8, payload={"target": "tool:pointer", "move_duration": 0.38}),
             DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.9, payload={"object_type": "room", "index": 0, "text": "Kitchen", "ms_per_char": 58}),
@@ -2409,6 +2411,8 @@ def scenario_ep1_getting_started_2d(
             DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.9, payload={"object_type": "room", "index": 2, "text": "Bedroom", "ms_per_char": 58}),
             DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
             DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.7, payload={"object_type": "room", "index": 3, "text": "Bath", "ms_per_char": 58}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.8, payload={"object_type": "room", "index": 4, "text": "Office", "ms_per_char": 58}),
             DemoStep(act=2, phase=p3, kind="pause", duration=2.4, payload={}),
         ]
     )
@@ -2438,6 +2442,8 @@ def scenario_ep1_getting_started_2d(
             DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.1, payload={"point": (192.0, 84.0), "move_duration": 0.46}),
             DemoStep(act=2, phase=p4, kind="pause", duration=0.6, payload={}),
             DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.1, payload={"point": (192.0, 228.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.6, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.1, payload={"point": (336.0, 168.0), "move_duration": 0.48}),
             DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
             DemoStep(
                 act=2,
@@ -2576,7 +2582,7 @@ def scenario_ep1_getting_started_2d(
             DemoStep(act=3, phase=p6, kind="ui_drag_canvas", duration=2.4, payload={"start": (132.0, 144.0), "end": (192.0, 144.0), "mode": "pan"}),
             DemoStep(act=3, phase=p6, kind="pause", duration=1.5, payload={}),
             DemoStep(act=3, phase=p6, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.42}),
-            DemoStep(act=3, phase=p6, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.8, "keep_view_mode": True}),
+            DemoStep(act=3, phase=p6, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.8, "keep_view_mode": True, "hide_ceilings": True}),
             DemoStep(
                 act=3,
                 phase=p6,
@@ -2584,7 +2590,7 @@ def scenario_ep1_getting_started_2d(
                 duration=7.0,
                 payload={
                     "orbit_dx": 200.0,
-                    "orbit_dy": -12.0,
+                    "orbit_dy": 32.0,
                     "zoom_delta": 0.35,
                     "sun_start": 14.8,
                     "sun_end": 16.0,
