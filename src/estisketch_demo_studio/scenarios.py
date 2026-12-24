@@ -62,6 +62,7 @@ VALID_STEP_KINDS: frozenset[str] = frozenset(
         "ui_trigger_wall_length",
         "ui_finish_wall_chain",
         "ui_edit_selected_property",
+        "ui_set_spin",
     }
 )
 
@@ -2615,6 +2616,624 @@ def scenario_ep1_getting_started_2d(
     return _choreography_from_steps(snapshot, steps, target_total_sec=None)
 
 
+def scenario_ep2_multistory_framing(
+    snapshot: DemoProjectSnapshot,
+    config: DemoReplayConfig | None = None,
+) -> DemoChoreography:
+    """Core Tutorial Ep 2: Multi-Story Homes, Stairs, Roofs & Structural Elements.
+
+    Strictly covers open-source EstiSketch core (no EstiSketch Pro features).
+    Follows Global 3D Camera & Scene Quality Rules:
+    - Low exterior 3D pitch (20°–30°) so walls, doors, windows & porch framing lead.
+    - Roofs & ceilings hidden ONLY on interior cutaway views (Floor Opening / Stairs).
+    - Code-compliant stair & landing placement (>= 48" from doors on both levels,
+      flush against solid doorless south wall y=336).
+    """
+    _ = config
+    foyer_bounds = (-60.0, -56.0, 540.0, 468.0)
+    steps: list[DemoStep] = []
+
+    # ── Phase 1: Hook Clip — 2-Story Home in Split 2D/3D (~16s) ──
+    p1 = "Hook: Two-Story Home in Split 2D/3D"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="load_plan",
+                duration=0.8,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
+                    "show_properties": False,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=2.2, payload={}),
+            DemoStep(act=1, phase=p1, kind="ui_click_widget", duration=0.8, payload={"target": "view:split", "move_duration": 0.42}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.2,
+                    "keep_view_mode": True,
+                    "hide_ceilings": False,
+                    "initial_orbit_dy": -20.0,
+                    "initial_zoom_delta": -1.2,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="orbit_3d",
+                duration=6.5,
+                payload={
+                    "orbit_dx": 190.0,
+                    "orbit_dy": -6.0,
+                    "zoom_delta": 0.3,
+                    "sun_start": 14.2,
+                    "sun_end": 15.4,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="ui_click_widget", duration=0.8, payload={"target": "view:2d", "move_duration": 0.40}),
+            DemoStep(act=1, phase=p1, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 2: Layers & Levels Organization (~32s) ──
+    p2 = "Layers & Levels Organization"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
+                    "show_properties": True,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.6, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 2", "hold_open_ms": 580},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.8, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=0.9, payload={"target": "layers:show_all", "move_duration": 0.42}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.2, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=0.9, payload={"target": "layers:eye_0", "move_duration": 0.40}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.8, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=0.9, payload={"target": "layers:eye_0", "move_duration": 0.40}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.0, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=0.9, payload={"target": "layers:show_all", "move_duration": 0.40}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_select_dropdown",
+                duration=2.2,
+                payload={"target": "layers:ghost", "selection": "Below (N-1)", "hold_open_ms": 580},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.8, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_select_dropdown",
+                duration=2.1,
+                payload={"target": "layers:ghost", "selection": "Off", "hold_open_ms": 520},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 1", "hold_open_ms": 520},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.6, payload={}),
+        ]
+    )
+
+    # ── Phase 3: Floor Openings & Open-to-Below Cutout (~32s) ──
+    p3 = "Floor Openings & Open-to-Below Cutout"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="load_plan",
+                duration=0.8,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/two_story_open_foyer.esk",
+                    "clear_for_demo": ["floor_openings", "stairs"],
+                    "show_properties": True,
+                    "fit_bounds": foyer_bounds,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.6, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 2", "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.4, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.9, payload={"target": "tool:add_floor_opening", "move_duration": 0.44}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.0, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (24.0, 192.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (144.0, 192.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (144.0, 312.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (24.0, 312.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (24.0, 192.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=2.0, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.8, payload={"target": "view:split", "move_duration": 0.42}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.5,
+                    "keep_view_mode": True,
+                    "hide_roofs_and_ceilings": True,
+                    "initial_orbit_dx": -325.0,
+                    "initial_orbit_dy": 96.0,
+                    "initial_zoom_delta": 1.8,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="orbit_3d",
+                duration=5.5,
+                payload={"orbit_dx": -110.0, "orbit_dy": 6.0, "zoom_delta": 0.35},
+            ),
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.8, payload={"target": "view:2d", "move_duration": 0.40}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 4: Code-Compliant Stairs, Winders & Loft Railings (~58s) ──
+    p4 = "Code-Compliant Stairs, Winders & Loft Railings"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 1", "hold_open_ms": 540},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.9, payload={"target": "tool:add_stair", "move_duration": 0.44}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.0, payload={}),
+            # Code-compliant L-shaped stair along solid doorless south wall y=336
+            # (>= 49.6" clearance from every door on both levels, >= 36"x36" landings)
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (262.0, 315.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (190.0, 315.0), "move_duration": 0.50}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.6, payload={}),
+            # Configure L-shaped winder stair in properties_stair
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=2.2,
+                payload={"object_type": "stair", "dropdown_field": "dropdown_type", "dropdown_selection": "L-shaped", "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=2.1,
+                payload={"object_type": "stair", "dropdown_field": "dropdown_turn", "dropdown_selection": "Right", "hold_open_ms": 540},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "stair", "spin_field": "spin_steps", "spin_value": 14},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "stair", "spin_field": "spin_tread", "spin_value": 10.5},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "stair", "spin_field": "spin_steps_before", "spin_value": 5},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=1.5,
+                payload={"object_type": "stair", "spin_field": "spin_winders", "spin_value": 3},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=2.2, payload={}),
+            # Switch to Level 2 and draw loft guardrail along open foyer edges
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 2", "hold_open_ms": 540},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_menu",
+                duration=2.2,
+                payload={"menu": "flyout:structural", "item": "Railing (Shift+G)", "hold_open_ms": 580},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.9, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (144.0, 312.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (144.0, 192.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (24.0, 192.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.9, payload={"point": (24.0, 192.0), "n_press": 2, "move_duration": 0.30}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            # Tweak railing style & height in properties_railing
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=2.2,
+                payload={"object_type": "railing", "dropdown_field": "style_combo", "dropdown_selection": "Horizontal Cable", "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "railing", "spin_field": "height_spin", "spin_value": 42.0},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.6, payload={}),
+            # Interior 3D cutaway showing L-shaped winder stairs + Horizontal Cable guardrail
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.42}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.5,
+                    "keep_view_mode": True,
+                    "hide_roofs_and_ceilings": True,
+                    "initial_orbit_dx": -310.0,
+                    "initial_orbit_dy": 92.0,
+                    "initial_zoom_delta": 2.5,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="orbit_3d",
+                duration=5.5,
+                payload={"orbit_dx": -140.0, "orbit_dy": 8.0, "zoom_delta": 0.35},
+            ),
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.8, payload={"target": "view:2d", "move_duration": 0.40}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 5: Structural Columns, Column Arrays & Beams (~66s) ──
+    p5 = "Structural Columns, Column Arrays & Beams"
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 1", "hold_open_ms": 540},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.1, payload={}),
+            # Add front concrete porch slab so column array attaches cleanly along porch edge
+            DemoStep(act=3, phase=p5, kind="ui_click_widget", duration=0.9, payload={"target": "tool:draw_rooms", "move_duration": 0.42}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.9, payload={"point": (0.0, 336.0), "move_duration": 0.44}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.9, payload={"point": (480.0, 336.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.9, payload={"point": (480.0, 420.0), "move_duration": 0.42}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.9, payload={"point": (0.0, 420.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.9, payload={"point": (0.0, 336.0), "n_press": 2, "move_duration": 0.34}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.1,
+                payload={"object_type": "room", "index": -1, "text": "Front Porch", "ms_per_char": 56},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.1,
+                payload={"object_type": "room", "index": -1, "dropdown_field": "ceiling_type_combo", "dropdown_selection": "None (Open / Porch)", "hold_open_ms": 540},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.0, payload={}),
+            # Single Column / Post + properties_column
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:structural", "item": "Column / Post (Shift+P)", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (312.0, 168.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.1, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "column", "spin_field": "width_spin", "spin_value": 8.0},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.0,
+                payload={"object_type": "column", "dropdown_field": "material_combo", "dropdown_selection": "Wood / Timber", "hold_open_ms": 520},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=1.1,
+                payload={"object_type": "column", "check_field": "base_trim_check", "check_active": True},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=1.1,
+                payload={"object_type": "column", "check_field": "capital_check", "check_active": True},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.2, payload={}),
+            # Column Array Dialog along front porch outer edge
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:structural", "item": "Columns Along Edge (Shift+E)", "hold_open_ms": 580},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (240.0, 420.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.8, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_select_dropdown",
+                duration=2.1,
+                payload={"target": "dialog_widget:Place Columns Along Edge|mode_combo", "selection": "Number of Posts", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_set_spin",
+                duration=1.3,
+                payload={"target": "dialog_widget:Place Columns Along Edge|count_spin", "value": 5.0},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=1.0,
+                payload={"target": "dialog_widget:Place Columns Along Edge|base_trim_check", "move_duration": 0.36},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.1, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=1.0,
+                payload={"target": "dialog_btn:Place Columns Along Edge|Place Columns", "move_duration": 0.40},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.0, payload={}),
+            # Structural Header Beam spanning porch posts + properties_beam
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:structural", "item": "Beam (Shift+B)", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (2.75, 417.25), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (477.25, 417.25), "move_duration": 0.56}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.4, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.1,
+                payload={"object_type": "beam", "dropdown_field": "type_combo", "dropdown_selection": "Header / Girder", "hold_open_ms": 560},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.1,
+                payload={"object_type": "beam", "dropdown_field": "material_combo", "dropdown_selection": "Glulam", "hold_open_ms": 560},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "beam", "spin_field": "depth_spin", "spin_value": 11.25},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.4, payload={}),
+            # Low exterior 3D reveal of porch columns & Glulam beam (roof ON)
+            DemoStep(act=3, phase=p5, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.42}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.5,
+                    "keep_view_mode": True,
+                    "hide_ceilings": False,
+                    "initial_orbit_dy": -18.0,
+                    "initial_zoom_delta": 0.4,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="orbit_3d",
+                duration=5.5,
+                payload={"orbit_dx": 135.0, "orbit_dy": -4.0, "zoom_delta": 0.3},
+            ),
+            DemoStep(act=3, phase=p5, kind="ui_click_widget", duration=0.8, payload={"target": "view:2d", "move_duration": 0.40}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 6: Roof Lines & Cathedral Chalet B-Roll (~44s) ──
+    p6 = "Roof Lines & Cathedral Chalet Showcase"
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "layers:level_btn", "item": "Level 2", "hold_open_ms": 540},
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_open_menu",
+                duration=2.2,
+                payload={"menu": "flyout:roof", "item": "Design Roof (Shift+R)", "hold_open_ms": 580},
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=0.9, payload={}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "roof", "index": 0, "spin_field": "pitch_rise_spin", "spin_value": 8.0},
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={"object_type": "roof", "index": 0, "spin_field": "overhang_spin", "spin_value": 24.0},
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_edit_selected_property",
+                duration=2.1,
+                payload={"object_type": "roof", "index": 0, "dropdown_field": "material_combo", "dropdown_selection": "metal", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_open_menu",
+                duration=2.2,
+                payload={"menu": "flyout:roof", "item": "Draw Roof Line (Shift+L)", "hold_open_ms": 580},
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=3, phase=p6, kind="ui_click_canvas", duration=1.0, payload={"point": (144.0, 168.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p6, kind="ui_click_canvas", duration=1.0, payload={"point": (336.0, 168.0), "move_duration": 0.50}),
+            DemoStep(act=3, phase=p6, kind="pause", duration=2.0, payload={}),
+            DemoStep(act=3, phase=p6, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.42}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.4,
+                    "keep_view_mode": True,
+                    "hide_ceilings": False,
+                    "initial_orbit_dy": -16.0,
+                    "initial_zoom_delta": 0.4,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="orbit_3d",
+                duration=4.5,
+                payload={"orbit_dx": 120.0, "orbit_dy": -4.0, "zoom_delta": 0.2},
+            ),
+            # Cathedral Chalet B-Roll
+            DemoStep(act=3, phase=p6, kind="ui_click_widget", duration=0.7, payload={"target": "view:2d", "move_duration": 0.36}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="load_plan",
+                duration=0.8,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/cathedral_sloped_chalet.esk",
+                    "show_properties": False,
+                },
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=2.2, payload={}),
+            DemoStep(act=3, phase=p6, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.42}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.8,
+                    "keep_view_mode": True,
+                    "hide_ceilings": False,
+                    "initial_orbit_dx": -60.0,
+                    "initial_orbit_dy": -18.0,
+                    "initial_zoom_delta": -0.4,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="orbit_3d",
+                duration=7.0,
+                payload={
+                    "orbit_dx": 130.0,
+                    "orbit_dy": -4.0,
+                    "zoom_delta": 0.35,
+                    "sun_start": 14.8,
+                    "sun_end": 16.2,
+                },
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=1.5, payload={}),
+        ]
+    )
+
+    return _choreography_from_steps(snapshot, steps, target_total_sec=None)
+
+
 def _register_builtin_scenarios() -> None:
     register_scenario(
         DemoScenario(
@@ -2630,6 +3249,22 @@ def _register_builtin_scenarios() -> None:
             requires_pro=False,
             default_target_sec=300.0,
             builder=scenario_ep1_getting_started_2d,
+        )
+    )
+    register_scenario(
+        DemoScenario(
+            scenario_id="scenario_ep2_multistory_framing",
+            title="Ep 2: Multi-Story Homes, Stairs, Roofs & Structural Elements",
+            category="core_tutorial",
+            description=(
+                "EstiSketch core tutorial: 2-story split 2D/3D hook, Layers & Levels, "
+                "open-to-below floor openings, code-compliant L-shaped winder stairs, "
+                "guardrails, columns/column arrays, structural beams, roof lines & chalet B-roll."
+            ),
+            plan_rel_path="examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
+            requires_pro=False,
+            default_target_sec=300.0,
+            builder=scenario_ep2_multistory_framing,
         )
     )
     register_scenario(

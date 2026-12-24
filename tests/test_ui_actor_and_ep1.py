@@ -164,4 +164,52 @@ def test_auto_record_cli_parser_and_list_scenarios(capsys: pytest.CaptureFixture
     assert rc == 0
     out = capsys.readouterr().out
     assert "scenario_ep1_getting_started_2d" in out
+    assert "scenario_ep2_multistory_framing" in out
     assert "[CORE]" in out
+
+
+def test_ep2_multistory_framing_registered_and_valid() -> None:
+    """Episode 2 core tutorial is registered, non-Pro, and covers required beats."""
+    from estisketch_demo_studio.scenarios import scenario_ep2_multistory_framing
+
+    sc = get_scenario("scenario_ep2_multistory_framing")
+    assert sc.requires_pro is False
+    assert sc.category == "core_tutorial"
+
+    ep2_plan = ESTISKETCH_ROOT / sc.plan_rel_path
+    if not ep2_plan.is_file():
+        pytest.skip("Ep 2 demo plan missing")
+
+    snap = replay.load_demo_snapshot(ep2_plan)
+    choreo = scenario_ep2_multistory_framing(snap)
+    errors = validate_scenario_steps(choreo)
+    assert errors == []
+
+    phases = {s.phase for s in choreo.steps}
+    assert len(phases) == 6
+
+    targets = {str(s.payload.get("target", "")) for s in choreo.steps}
+    menus = {str(s.payload.get("menu", "")) for s in choreo.steps}
+    items = {str(s.payload.get("item", "")) for s in choreo.steps}
+    plans = {str(s.payload.get("plan_rel_path", "")) for s in choreo.steps if s.kind == "load_plan"}
+
+    assert "layers:level_btn" in menus
+    assert "tool:add_floor_opening" in targets
+    assert "tool:add_stair" in targets
+    assert "Railing (Shift+G)" in items
+    assert "Column / Post (Shift+P)" in items
+    assert "Columns Along Edge (Shift+E)" in items
+    assert "Beam (Shift+B)" in items
+    assert "Draw Roof Line (Shift+L)" in items
+    assert "examples/demo_houses/two_story_open_foyer.esk" in plans
+    assert "examples/demo_houses/cathedral_sloped_chalet.esk" in plans
+
+    enter_3d_steps = [s for s in choreo.steps if s.kind == "enter_3d"]
+    assert len(enter_3d_steps) == 6
+    # Exterior 3D views keep roof ON with lowered camera pitch
+    for ext_idx in (0, 3, 4, 5):
+        assert enter_3d_steps[ext_idx].payload.get("hide_ceilings") is False
+        assert float(enter_3d_steps[ext_idx].payload.get("initial_orbit_dy", 0.0)) < 0.0
+    # Interior cutaway 3D views hide roofs AND ceilings
+    for int_idx in (1, 2):
+        assert enter_3d_steps[int_idx].payload.get("hide_roofs_and_ceilings") is True

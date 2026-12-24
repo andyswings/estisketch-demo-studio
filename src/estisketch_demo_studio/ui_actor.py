@@ -1291,3 +1291,47 @@ class UIActor:
             activate=False,
             on_done=_after_click,
         )
+
+    def set_spin_value(
+        self,
+        spin: Any,
+        value: float,
+        *,
+        move_duration: float = 0.34,
+        hold_ms: int = 160,
+        on_done: Callable[[], None] | None = None,
+    ) -> None:
+        """Glide to a ``Gtk.SpinButton``, show click ripple, set ``value``, and hold."""
+        if spin is None:
+            if on_done is not None:
+                on_done()
+            return
+
+        def _after_click() -> None:
+            self._set_pressed_widget(spin)
+            self._add_ripple(self.state.cursor_x, self.state.cursor_y)
+            try:
+                if hasattr(spin, "grab_focus"):
+                    spin.grab_focus()
+                if hasattr(spin, "set_value"):
+                    spin.set_value(float(value))
+            except Exception:
+                pass
+            self._queue_redraw()
+
+            def _release() -> bool:
+                self._set_pressed_widget(None)
+                self._queue_redraw()
+                if on_done is not None:
+                    on_done()
+                return False
+
+            self._schedule(max(60, int(hold_ms)), _release)
+
+        self.click_widget(
+            spin,
+            move_duration=move_duration,
+            hold_ms=90,
+            activate=False,
+            on_done=_after_click,
+        )

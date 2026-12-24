@@ -2798,9 +2798,16 @@ class DemoReplayController:
             close_dialog_cleanly(win)
         self._open_pro_dialogs.clear()
 
-    def _load_plan_into_canvas(self) -> None:
-        """Load ``self.plan_path`` onto ``self.canvas`` and fit 2D camera."""
+    def _load_plan_into_canvas(
+        self,
+        plan_path: Path | None = None,
+        *,
+        clear_for_demo: tuple[str, ...] | list[str] = (),
+        fit_bounds: tuple[float, float, float, float] | None = None,
+    ) -> None:
+        """Load ``plan_path`` (or ``self.plan_path``) onto ``self.canvas`` and fit 2D camera."""
         c = self.canvas
+        target_path = Path(plan_path) if plan_path is not None else self.plan_path
         defaults: dict[str, Any] = {
             "_blueprint_surfaces": {},
             "blueprints": [],
@@ -2827,20 +2834,60 @@ class DemoReplayController:
                     c.active_layer_id = layers[0].id
             setattr(c, "_ensure_valid_active_layer", _ensure_layer)
 
-        project_io.open_project(c, str(self.plan_path))
+        project_io.open_project(c, str(target_path))
+        if clear_for_demo:
+            cleared_stairs = False
+            for coll_name in clear_for_demo:
+                name = str(coll_name or "").strip()
+                if name and hasattr(c, name):
+                    setattr(c, name, [])
+                    if name == "stairs":
+                        cleared_stairs = True
+            if cleared_stairs:
+                try:
+                    from EstiSketch.geometry.room_holes import sync_stair_holes
+
+                    sync_stair_holes(c)
+                except Exception:
+                    pass
+        if getattr(c, "levels", None):
+            c.active_level_id = c.levels[0].id
+            c.show_all_levels = False
+            if hasattr(c, "_ensure_valid_active_layer"):
+                c._ensure_valid_active_layer()
         if hasattr(c, "project_name"):
-            c.project_name = self.snapshot.source_path.stem
+            c.project_name = target_path.stem
         self.app.current_filepath = None
-        self.app._project_display_name = self.snapshot.source_path.stem
+        self.app._project_display_name = target_path.stem
         if hasattr(self.app, "_update_window_title"):
             self.app._update_window_title()
         if hasattr(self.app, "_refresh_sidebar_layers"):
             self.app._refresh_sidebar_layers()
+        lp = getattr(self.app, "layers_panel", None) or getattr(
+            getattr(self.app, "properties_dock", None), "layers_page", None
+        ) or getattr(
+            getattr(self.app, "properties_dock", None), "layers_panel", None
+        )
+        if lp is not None:
+            if hasattr(lp, "refresh_level_ui"):
+                try:
+                    lp.refresh_level_ui()
+                except Exception:
+                    pass
+            if hasattr(lp, "show_all_btn"):
+                try:
+                    lp.show_all_btn.set_active(False)
+                except Exception:
+                    pass
+        if hasattr(self.viewport_3d, "_last_ir"):
+            self.viewport_3d._last_ir = None
         if hasattr(self.viewport_3d, "reset_for_new_project"):
             self.viewport_3d.reset_for_new_project(getattr(c, "views_3d", {}))
+        if hasattr(self.viewport_3d, "mark_dirty"):
+            self.viewport_3d.mark_dirty()
 
         live_snap = DemoProjectSnapshot(
-            source_path=self.plan_path,
+            source_path=target_path,
             levels=list(getattr(c, "levels", []) or []),
             layers=list(getattr(c, "layers", []) or []),
             wall_sets=list(getattr(c, "wall_sets", []) or []),
@@ -2865,7 +2912,11 @@ class DemoReplayController:
             ),
             views_3d=dict(getattr(c, "views_3d", {}) or {}),
         )
-        bounds = compute_plan_bounds(live_snap)
+        bounds = (
+            tuple(float(v) for v in fit_bounds)
+            if fit_bounds is not None and len(fit_bounds) == 4
+            else compute_plan_bounds(live_snap)
+        )
         cfg = c.config
         alloc_w = float(c.get_width() or getattr(cfg, "WINDOW_WIDTH", 1200))
         alloc_h = float(c.get_height() or getattr(cfg, "WINDOW_HEIGHT", 800))
@@ -3589,9 +3640,26 @@ class DemoReplayController:
         if kind == "voiceover_beat":
             self._set_cue_label(str(payload.get("cue_label", step.phase)))
         elif kind == "load_plan":
-            self._load_plan_into_canvas()
+            rel_path = str(payload.get("plan_rel_path", "") or "").strip()
+            target_path = None
+            if rel_path:
+                cand = Path(rel_path)
+                if not cand.is_file():
+                    repo_root = Path("/home/andrew/Documents/Python_Projects/EstiSketch")
+                    if (repo_root / rel_path).is_file():
+                        cand = repo_root / rel_path
+                    elif len(self.plan_path.parents) >= 3 and (self.plan_path.parents[2] / rel_path).is_file():
+                        cand = self.plan_path.parents[2] / rel_path
+                target_path = cand if cand.is_file() else None
+            clear_items = list(payload.get("clear_for_demo") or ())
+            fit_bounds = payload.get("fit_bounds")
             if "show_properties" in payload:
                 self._set_properties_dock_visible(bool(payload["show_properties"]))
+            self._load_plan_into_canvas(
+                target_path,
+                clear_for_demo=clear_items,
+                fit_bounds=tuple(fit_bounds) if fit_bounds and len(fit_bounds) == 4 else None,
+            )
         elif kind == "set_view_mode":
             self._apply_view_mode(str(payload.get("mode", "2d")))
         elif kind == "pro_sync_plan_tags":
@@ -3942,24 +4010,30 @@ class DemoReplayController:
                 if init_deltas:
                     self.viewport_3d.demo_step_camera(**init_deltas)
                 self.viewport_3d.demo_set_render_style("textured")
-                has_visible_roof = any(
-                    getattr(r, "visible", True)
-                    for r in (getattr(self.canvas, "roofs", None) or [])
-                )
-                hide_ceilings = bool(payload.get("hide_ceilings", False)) and not has_visible_roof
-                self.viewport_3d.demo_set_auto_hide_roofs(hide_ceilings)
-                if hide_ceilings:
+                if bool(payload.get("hide_roofs_and_ceilings", False)):
                     level_ids = getattr(self.viewport_3d, "_level_ids", None) or []
-                    active_lvl = getattr(self.canvas, "active_level_id", None)
-                    target_lvl = (
-                        active_lvl
-                        if active_lvl and active_lvl in level_ids
-                        else (level_ids[1] if len(level_ids) > 1 else None)
-                    )
-                    if target_lvl:
-                        self.viewport_3d.demo_set_dollhouse_level(target_lvl)
+                    self.viewport_3d.demo_set_auto_hide_roofs(True)
+                    if len(level_ids) > 1:
+                        self.viewport_3d.demo_set_dollhouse_level(level_ids[-1])
                 else:
-                    self.viewport_3d.demo_set_dollhouse_level(None)
+                    has_visible_roof = any(
+                        getattr(r, "visible", True)
+                        for r in (getattr(self.canvas, "roofs", None) or [])
+                    )
+                    hide_ceilings = bool(payload.get("hide_ceilings", False)) and not has_visible_roof
+                    self.viewport_3d.demo_set_auto_hide_roofs(hide_ceilings)
+                    if hide_ceilings:
+                        level_ids = getattr(self.viewport_3d, "_level_ids", None) or []
+                        active_lvl = getattr(self.canvas, "active_level_id", None)
+                        target_lvl = (
+                            active_lvl
+                            if active_lvl and active_lvl in level_ids
+                            else (level_ids[1] if len(level_ids) > 1 else None)
+                        )
+                        if target_lvl:
+                            self.viewport_3d.demo_set_dollhouse_level(target_lvl)
+                    else:
+                        self.viewport_3d.demo_set_dollhouse_level(None)
                 self.viewport_3d.demo_set_time_of_day(float(payload.get("time_of_day", 13.5)))
                 self._orbit_applied["configured"] = 1.0
             return True
@@ -4367,6 +4441,48 @@ class DemoReplayController:
             if name == "units":
                 return getattr(self.app, "units_dropdown", None)
             return None
+        if prefix == "layers":
+            dock = getattr(self.app, "properties_dock", None)
+            lp = (
+                getattr(self.app, "layers_panel", None)
+                or getattr(dock, "layers_page", None)
+                or getattr(dock, "layers_panel", None)
+            )
+            if lp is None:
+                return None
+            if name == "level_btn":
+                return getattr(lp, "level_btn", None)
+            if name == "show_all":
+                return getattr(lp, "show_all_btn", None)
+            if name.startswith("eye_"):
+                idx = int(name.split("_", 1)[1] or "0")
+                eyes = [
+                    w for w in iter_widget_tree(lp)
+                    if type(w).__name__ == "ToggleButton"
+                    and "toggle layer visibility" in str(w.get_tooltip_text() or "").lower()
+                ]
+                if 0 <= idx < len(eyes):
+                    return eyes[idx]
+            return None
+        if prefix == "prop":
+            dock = getattr(self.app, "properties_dock", None)
+            if dock is None or not name:
+                return None
+            parts = name.split(".")
+            cur = getattr(dock, f"{parts[0]}_page", None)
+            for attr in parts[1:]:
+                if cur is None:
+                    return None
+                cur = getattr(cur, attr, None)
+            return cur
+        if prefix == "dialog_widget":
+            if "|" not in name:
+                return None
+            title_hint, attr = name.split("|", 1)
+            dlg = self._resolve_active_dialog(title_hint.strip())
+            if dlg is None:
+                return None
+            return getattr(dlg, attr.strip(), None)
         if prefix == "welcome":
             wp = getattr(self.app, "_welcome_panel", None) or self._resolve_active_dialog("welcome")
             if wp is None:
@@ -4445,6 +4561,25 @@ class DemoReplayController:
                 return getattr(page, f"{name}_combo", None)
         if prefix == "status" and name == "units":
             return getattr(self.app, "units_dropdown", None)
+        if prefix == "layers" and name == "ghost":
+            lp = (
+                getattr(self.app, "layers_panel", None)
+                or getattr(dock, "layers_page", None)
+                or getattr(dock, "layers_panel", None)
+            )
+            return getattr(lp, "ghost_level_dropdown", None) if lp is not None else None
+        if prefix == "prop" and name:
+            parts = name.split(".")
+            cur = getattr(dock, f"{parts[0]}_page", None) if dock is not None else None
+            for attr in parts[1:]:
+                if cur is None:
+                    return None
+                cur = getattr(cur, attr, None)
+            return cur
+        if prefix == "dialog_widget" and "|" in name:
+            title_hint, attr = name.split("|", 1)
+            dlg = self._resolve_active_dialog(title_hint.strip())
+            return getattr(dlg, attr.strip(), None) if dlg is not None else None
         return None
 
     def _find_opening_on_canvas(
@@ -4748,14 +4883,25 @@ class DemoReplayController:
             self._finish_ui_step()
             return
 
+        if kind == "ui_set_spin":
+            widget = self._resolve_ui_widget(str(payload.get("target", "")))
+            actor.set_spin_value(
+                widget,
+                float(payload.get("value", 0.0)),
+                move_duration=float(payload.get("move_duration", 0.34)),
+                hold_ms=int(payload.get("hold_ms", 160)),
+                on_done=self._finish_ui_step,
+            )
+            return
+
         if kind == "ui_edit_selected_property":
             obj_type = str(payload.get("object_type", "room"))
             dock = getattr(self.app, "properties_dock", None)
             self._set_properties_dock_visible(True)
             item = None
+            idx = int(payload.get("index", -1))
             if obj_type == "room":
                 rooms = list(getattr(self.canvas, "rooms", []) or [])
-                idx = int(payload.get("index", -1))
                 if rooms and (-len(rooms) <= idx < len(rooms)):
                     item = {"type": "room", "object": rooms[idx]}
             elif obj_type == "text":
@@ -4771,6 +4917,37 @@ class DemoReplayController:
                 found = self._find_opening_on_canvas(obj_type, pt)
                 if found is not None:
                     item = {"type": obj_type, "object": found}
+            elif obj_type == "stair":
+                stairs = list(getattr(self.canvas, "stairs", []) or [])
+                if stairs and (-len(stairs) <= idx < len(stairs)):
+                    item = {"type": "stair", "object": stairs[idx]}
+            elif obj_type == "railing":
+                rails = list(getattr(self.canvas, "railings", []) or [])
+                if rails and (-len(rails) <= idx < len(rails)):
+                    item = {"type": "railing", "object": rails[idx]}
+            elif obj_type == "column":
+                cols = list(getattr(self.canvas, "columns", []) or [])
+                if cols and (-len(cols) <= idx < len(cols)):
+                    item = {"type": "column", "object": cols[idx]}
+            elif obj_type == "beam":
+                beams = list(getattr(self.canvas, "beams", []) or [])
+                if beams and (-len(beams) <= idx < len(beams)):
+                    item = {"type": "beam", "object": beams[idx]}
+            elif obj_type == "roof":
+                roofs = list(getattr(self.canvas, "roofs", []) or [])
+                if roofs and (-len(roofs) <= idx < len(roofs)):
+                    item = {"type": "roof", "object": roofs[idx]}
+            elif obj_type == "roof_line":
+                roofs = list(getattr(self.canvas, "roofs", []) or [])
+                if roofs:
+                    roof = roofs[0]
+                    lines = list(getattr(roof, "manual_lines", []) or [])
+                    if lines and (-len(lines) <= idx < len(lines)):
+                        item = {"type": "roof_line", "object": lines[idx], "roof": roof}
+            elif obj_type == "floor_opening":
+                fos = list(getattr(self.canvas, "floor_openings", []) or [])
+                if fos and (-len(fos) <= idx < len(fos)):
+                    item = {"type": "floor_opening", "object": fos[idx]}
 
             if item is not None:
                 self._select_items_for_properties([item])
@@ -4778,6 +4955,9 @@ class DemoReplayController:
             if dock is None or item is None:
                 self._finish_ui_step()
                 return
+
+            page_key = "roof" if obj_type == "roof_line" else obj_type
+            page = getattr(dock, f"{page_key}_page", None)
 
             # Type text into the corresponding PropertiesDock entry/TextView
             field_text = payload.get("text")
@@ -4801,12 +4981,56 @@ class DemoReplayController:
                     )
                     return
 
-            # Or select dropdown value (door/window presets from window_door_sizes.json)
+            # Set SpinButton value
+            spin_field = payload.get("spin_field")
+            if spin_field is not None and page is not None:
+                spin = getattr(page, str(spin_field), None) or getattr(page, f"{spin_field}_spin", None)
+                if spin is not None:
+                    actor.set_spin_value(
+                        spin,
+                        float(payload.get("spin_value", 0.0)),
+                        hold_ms=int(payload.get("hold_ms", 180)),
+                        move_duration=0.34,
+                        on_done=self._finish_ui_step,
+                    )
+                    return
+
+            # Toggle CheckButton
+            check_field = payload.get("check_field")
+            if check_field is not None and page is not None:
+                chk = getattr(page, str(check_field), None)
+                if chk is not None:
+                    desired = payload.get("check_active")
+                    should_click = desired is None or (bool(chk.get_active()) != bool(desired))
+                    if should_click:
+                        actor.click_widget(
+                            chk,
+                            move_duration=0.34,
+                            hold_ms=160,
+                            on_done=self._finish_ui_step,
+                        )
+                    else:
+                        actor.move_to_widget(chk, duration_sec=0.30, on_done=self._finish_ui_step)
+                    return
+
+            # Click Button on property page
+            button_field = payload.get("button_field")
+            if button_field is not None and page is not None:
+                btn = getattr(page, str(button_field), None)
+                if btn is not None:
+                    actor.click_widget(
+                        btn,
+                        move_duration=0.34,
+                        hold_ms=160,
+                        on_done=self._finish_ui_step,
+                    )
+                    return
+
+            # Or select dropdown value (door/window presets, stair type/turn, railing style, etc.)
             dd_val = payload.get("dropdown_selection")
             dd_field = str(payload.get("dropdown_field", "width"))
-            if dd_val is not None:
-                page = getattr(dock, f"{obj_type}_page", None)
-                combo = getattr(page, f"{dd_field}_combo", None) if page is not None else None
+            if dd_val is not None and page is not None:
+                combo = getattr(page, dd_field, None) or getattr(page, f"{dd_field}_combo", None)
                 if combo is not None:
                     actor.select_dropdown_item(
                         combo,

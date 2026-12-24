@@ -1,0 +1,106 @@
+[
+  {
+    "index": 0,
+    "start_sec": 1.2,
+    "end_sec": 15.1,
+    "duration_sec": 13.9,
+    "engine": "edge-tts",
+    "text": "Welcome back to EstiSketch. In Episode 2, we're stepping up to multi-story homes\u2014covering floor levels, open-to-below cutouts, code-compliant stairs, guardrails, structural columns, beams, and complex roof lines."
+  },
+  {
+    "index": 1,
+    "start_sec": 16.55,
+    "end_sec": 37.12,
+    "duration_sec": 20.57,
+    "engine": "edge-tts",
+    "text": "Keeping a two-story project clean starts in the Layers and Objects panel. Use the level switcher at the top to jump straight between Level 1 and Level 2. Click All to inspect layers across every story at once, toggle any layer's eye icon to isolate framing or partitions, and turn on Ghost Below to trace the upper floor directly over the load-bearing walls underneath."
+  },
+  {
+    "index": 2,
+    "start_sec": 48.66,
+    "end_sec": 68.39,
+    "duration_sec": 19.73,
+    "engine": "edge-tts",
+    "text": "Next, let's cut a double-height foyer in our two-story open-foyer plan. Switch to Level 2, select Add Floor Opening, and click the four corners of the cutout right inside the Upper Gallery. Flip into split 2D and 3D view\u2014with ceilings turned off for the interior cutaway\u2014and you can look straight through the new floor opening into the foyer below."
+  },
+  {
+    "index": 3,
+    "start_sec": 73.02,
+    "end_sec": 87.85,
+    "duration_sec": 14.83,
+    "engine": "edge-tts",
+    "text": "Now let's drop in our staircase on Level 1. For residential code compliance, we keep the run flush against a solid, doorless exterior wall with clear three-foot-plus landings at both top and bottom, and at least four feet of clearance from every doorway on either level."
+  },
+  {
+    "index": 4,
+    "start_sec": 88.22,
+    "end_sec": 98.66,
+    "duration_sec": 10.44,
+    "engine": "edge-tts",
+    "text": "With the stair selected, open Stair Properties to switch to an L-shaped turn, set fourteen risers with three pie-shaped winders, and watch the IRC compliance readout update live."
+  },
+  {
+    "index": 5,
+    "start_sec": 99.85,
+    "end_sec": 105.87,
+    "duration_sec": 6.02,
+    "engine": "edge-tts",
+    "text": "Back on Level 2, grab the Railing tool from the Structural flyout and run a guardrail right along the open edges of our foyer cutout."
+  },
+  {
+    "index": 6,
+    "start_sec": 106.24,
+    "end_sec": 117.23,
+    "duration_sec": 10.99,
+    "engine": "edge-tts",
+    "text": "In Railing Properties, swap the style to Horizontal Cable and bump the height to forty-two inches. Jump into our 3D cutaway to verify the L-shaped winder stair and loft guardrail together."
+  },
+  {
+    "index": 7,
+    "start_sec": 124.24,
+    "end_sec": 131.26,
+    "duration_sec": 7.02,
+    "engine": "edge-tts",
+    "text": "For structural support, let's add a front porch slab on Level 1 and set its ceiling type to None so no flat ceiling floats outside."
+  },
+  {
+    "index": 8,
+    "start_sec": 131.63,
+    "end_sec": 150.54,
+    "duration_sec": 18.91,
+    "engine": "edge-tts",
+    "text": "Drop a single load-bearing Column right under the upper wall intersection, resize it to an eight-inch wood post, and turn on base trim and a capital. Then choose Columns Along Edge from the Structural menu and click the front porch edge. Set the mode to Number of Posts, choose five posts with base trim, and place the entire run in one click."
+  },
+  {
+    "index": 9,
+    "start_sec": 158.03,
+    "end_sec": 175.0,
+    "duration_sec": 16.97,
+    "engine": "edge-tts",
+    "text": "Now select the Beam tool and span a structural header directly across the porch posts. In Beam Properties, classify it as a Header, switch the material to Glulam, and size the depth to eleven-and-a-quarter inches. Switch to a low exterior 3D angle to check the porch framing and roofline together."
+  },
+  {
+    "index": 10,
+    "start_sec": 188.38,
+    "end_sec": 204.48,
+    "duration_sec": 16.1,
+    "engine": "edge-tts",
+    "text": "Finally, let's refine the roof on Level 2. Open Roof Properties to raise the pitch to an eight-twelve slope, extend the overhang to twenty-four inches, and switch to standing-seam metal. Use Draw Roof Line to sketch a manual ridge and let EstiSketch solve the roof geometry automatically."
+  },
+  {
+    "index": 11,
+    "start_sec": 208.58,
+    "end_sec": 218.56,
+    "duration_sec": 9.98,
+    "engine": "edge-tts",
+    "text": "Here's the updated two-story metal roof\u2014and to see how steep pitches handle vaulted spaces, take a look at the bundled Cathedral Sloped Chalet sample home in real-time 3D."
+  },
+  {
+    "index": 12,
+    "start_sec": 227.95,
+    "end_sec": 237.54,
+    "duration_sec": 9.59,
+    "engine": "edge-tts",
+    "text": "Thanks for watching! In Episode 3, we'll furnish interiors, design kitchens, place fixtures, and explore the 3D Asset Library. Subscribe so you don't miss it."
+  }
+]

@@ -1,0 +1,91 @@
+{
+  "metadata": {
+    "plan": "2 Story 3 Bed 2 Bath with Garage.esk",
+    "plan_path": "/home/andrew/Documents/Python_Projects/EstiSketch/examples/demo_houses/2 Story 3 Bed 2 Bath with Garage.esk",
+    "scenario_id": "scenario_ep2_multistory_framing",
+    "scenario_target_sec": 225.8,
+    "speed": 1.0,
+    "recorded": true,
+    "realistic_object_placement": true,
+    "act_targets": {
+      "act1_sec": 110.0,
+      "act2_sec": 48.0,
+      "act3_sec": 16.0
+    }
+  },
+  "total_runtime_sec": 233.778,
+  "total_runtime_timecode": "03:53.8",
+  "act_totals": {
+    "1": 47.658,
+    "2": 78.832,
+    "3": 107.288
+  },
+  "phases": [
+    {
+      "act": 1,
+      "label": "Hook: Two-Story Home in Split 2D/3D",
+      "start_sec": 0.0,
+      "end_sec": 15.549,
+      "duration_sec": 15.549,
+      "start_timecode": "00:00.0",
+      "end_timecode": "00:15.5",
+      "demo_start_sec": 0.0,
+      "demo_end_sec": 13.2
+    },
+    {
+      "act": 1,
+      "label": "Layers & Levels Organization",
+      "start_sec": 15.549,
+      "end_sec": 47.658,
+      "duration_sec": 32.109,
+      "start_timecode": "00:15.5",
+      "end_timecode": "00:47.7",
+      "demo_start_sec": 13.2,
+      "demo_end_sec": 44.2
+    },
+    {
+      "act": 2,
+      "label": "Floor Openings & Open-to-Below Cutout",
+      "start_sec": 47.658,
+      "end_sec": 72.217,
+      "duration_sec": 24.559,
+      "start_timecode": "00:47.7",
+      "end_timecode": "01:12.2",
+      "demo_start_sec": 44.2,
+      "demo_end_sec": 68.2
+    },
+    {
+      "act": 2,
+      "label": "Code-Compliant Stairs, Winders & Loft Railings",
+      "start_sec": 72.217,
+      "end_sec": 126.49,
+      "duration_sec": 54.273,
+      "start_timecode": "01:12.2",
+      "end_timecode": "02:06.5",
+      "demo_start_sec": 68.2,
+      "demo_end_sec": 121.1
+    },
+    {
+      "act": 3,
+      "label": "Structural Columns, Column Arrays & Beams",
+      "start_sec": 126.49,
+      "end_sec": 193.802,
+      "duration_sec": 67.312,
+      "start_timecode": "02:06.5",
+      "end_timecode": "03:13.8",
+      "demo_start_sec": 121.1,
+      "demo_end_sec": 186.4
+    },
+    {
+      "act": 3,
+      "label": "Roof Lines & Cathedral Chalet Showcase",
+      "start_sec": 193.802,
+      "end_sec": 233.778,
+      "duration_sec": 39.976,
+      "start_timecode": "03:13.8",
+      "end_timecode": "03:53.8",
+      "demo_start_sec": 186.4,
+      "demo_end_sec": 225.8
+    }
+  ]
+}
