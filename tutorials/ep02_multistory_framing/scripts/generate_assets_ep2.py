@@ -272,65 +272,26 @@ def generate_lower_third(out_path: Path, eyebrow: str, title: str) -> None:
 
 
 def generate_end_card(out_path: Path) -> None:
-    """Render 1920x1080 Episode 2 end card teasing Episode 3 with YouTube safe zones."""
-    base = _make_blueprint_base()
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
+    """Render 1920x1080 Episode 2 end card featuring the cropped Episode 3 hero preview."""
+    import sys
 
-    d.rectangle([0, 0, W, 8], fill=(75, 148, 255, 255))
-    d.rectangle([0, H - 10, W, H], fill=(75, 148, 255, 255))
+    sys.path.insert(0, str(EP_DIR.parent))
+    from end_card_builder import render_episode_end_card
 
-    f_eyebrow = _load_font(24, bold=True)
-    eyebrow = "THANKS FOR WATCHING  •  UP NEXT IN THE SERIES"
-    eb = d.textbbox((0, 0), eyebrow, font=f_eyebrow)
-    d.text(((W - (eb[2] - eb[0])) // 2, 74), eyebrow, fill=(142, 185, 245, 235), font=f_eyebrow)
-
-    f_title = _load_font(50, bold=True)
-    headline = "Episode 3: Interiors, Kitchens, Fixtures & the 3D Asset Library"
-    hb = d.textbbox((0, 0), headline, font=f_title)
-    d.text(((W - (hb[2] - hb[0])) // 2, 126), headline, fill=(255, 255, 255, 255), font=f_title)
-
-    f_sub = _load_font(26, bold=False)
-    sub = "Free & Open-Source EstiSketch Core  •  estisketch.com"
-    sb = d.textbbox((0, 0), sub, font=f_sub)
-    d.text(((W - (sb[2] - sb[0])) // 2, 202), sub, fill=(184, 202, 224, 225), font=f_sub)
-
-    card_fill = (16, 26, 40, 175)
-    card_border = (118, 178, 255, 165)
-    f_slot_title = _load_font(24, bold=True)
-    f_slot_sub = _load_font(20, bold=False)
-
-    lx, ly, lw, lh = 130, 355, 600, 338
-    d.rounded_rectangle([lx, ly, lx + lw, ly + lh], radius=16, fill=card_fill, outline=card_border, width=3)
-    d.text((lx + 34, ly + 132), "RECOMMENDED VIDEO", fill=(142, 185, 245, 220), font=f_slot_sub)
-    d.text((lx + 34, ly + 168), "YouTube End-Screen Slot", fill=(235, 242, 252, 240), font=f_slot_title)
-
-    scx, scy, sr = W // 2, 524, 122
-    d.ellipse([scx - sr, scy - sr, scx + sr, scy + sr], fill=card_fill, outline=(75, 148, 255, 210), width=4)
-    if LOGO_PATH.is_file():
-        logo = Image.open(LOGO_PATH).convert("RGBA")
-        logo.thumbnail((116, 116), Image.Resampling.LANCZOS)
-        mask = Image.new("L", logo.size, 0)
-        ImageDraw.Draw(mask).rounded_rectangle([0, 0, logo.width - 1, logo.height - 1], radius=24, fill=255)
-        logo.putalpha(mask)
-        overlay.alpha_composite(logo, (scx - logo.width // 2, scy - logo.height // 2 - 20))
-    sub_lbl = "SUBSCRIBE"
-    slb = d.textbbox((0, 0), sub_lbl, font=f_slot_title)
-    d.text((scx - (slb[2] - slb[0]) // 2, scy + 52), sub_lbl, fill=(255, 255, 255, 245), font=f_slot_title)
-
-    rx, ry, rw, rh = W - 130 - 600, 355, 600, 338
-    d.rounded_rectangle([rx, ry, rx + rw, ry + rh], radius=16, fill=card_fill, outline=card_border, width=3)
-    d.text((rx + 34, ry + 132), "NEXT EPISODE", fill=(142, 185, 245, 220), font=f_slot_sub)
-    d.text((rx + 34, ry + 168), "Kitchens, Fixtures & 3D Asset Library", fill=(235, 242, 252, 240), font=f_slot_title)
-
-    foot = "Like & Subscribe for the full EstiSketch Core tutorial series"
-    fb = d.textbbox((0, 0), foot, font=f_sub)
-    d.text(((W - (fb[2] - fb[0])) // 2, 920), foot, fill=(184, 202, 224, 220), font=f_sub)
-
-    out = Image.alpha_composite(base, overlay)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out.convert("RGB").save(out_path, "PNG")
-    print(f"[assets] Wrote end card: {out_path}")
+    preview_path = ASSETS_DIR / "ep03_preview_still.png"
+    render_episode_end_card(
+        out_path,
+        next_ep_number=3,
+        next_ep_title="Interiors, Kitchens & the 3D Asset Library",
+        next_ep_short_title="Kitchens, 3D Assets, MEP & Custom .GLB",
+        highlights=(
+            "Parametric Kitchen Islands & Cabinet Runs",
+            "3D Asset Library Search & Live Placement",
+            "Electrical Outlets, Panels & HVAC Plans",
+            "Floor Patterns, Custom PBR & .GLB Imports",
+        ),
+        preview_image_path=preview_path if preview_path.is_file() else None,
+    )
 
 
 def _write_pcm16_wav(path: Path, samples: np.ndarray, sr: int) -> None:

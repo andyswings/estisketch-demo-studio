@@ -2803,6 +2803,7 @@ class DemoReplayController:
         plan_path: Path | None = None,
         *,
         clear_for_demo: tuple[str, ...] | list[str] = (),
+        clear_fixtures_in_rects: Sequence[tuple[float, float, float, float]] = (),
         fit_bounds: tuple[float, float, float, float] | None = None,
     ) -> None:
         """Load ``plan_path`` (or ``self.plan_path``) onto ``self.canvas`` and fit 2D camera."""
@@ -2850,6 +2851,20 @@ class DemoReplayController:
                     sync_stair_holes(c)
                 except Exception:
                     pass
+        if clear_fixtures_in_rects and hasattr(c, "fixtures"):
+            rects = [tuple(float(v) for v in r) for r in clear_fixtures_in_rects if len(r) == 4]
+            if rects:
+                def _inside_any(fx: Any) -> bool:
+                    fx_x = float(getattr(fx, "x", 0.0))
+                    fx_y = float(getattr(fx, "y", 0.0))
+                    return any(x0 <= fx_x <= x1 and y0 <= fx_y <= y1 for x0, y0, x1, y1 in rects)
+
+                c.fixtures = [fx for fx in list(getattr(c, "fixtures", []) or []) if not _inside_any(fx)]
+                if hasattr(c, "emit"):
+                    try:
+                        c.emit("content-changed")
+                    except Exception:
+                        pass
         if getattr(c, "levels", None):
             c.active_level_id = c.levels[0].id
             c.show_all_levels = False
@@ -3640,6 +3655,7 @@ class DemoReplayController:
         if kind == "voiceover_beat":
             self._set_cue_label(str(payload.get("cue_label", step.phase)))
         elif kind == "load_plan":
+            self._close_lingering_dialogs()
             rel_path = str(payload.get("plan_rel_path", "") or "").strip()
             target_path = None
             if rel_path:
@@ -3652,12 +3668,14 @@ class DemoReplayController:
                         cand = self.plan_path.parents[2] / rel_path
                 target_path = cand if cand.is_file() else None
             clear_items = list(payload.get("clear_for_demo") or ())
+            clear_fx_rects = list(payload.get("clear_fixtures_in_rects") or ())
             fit_bounds = payload.get("fit_bounds")
             if "show_properties" in payload:
                 self._set_properties_dock_visible(bool(payload["show_properties"]))
             self._load_plan_into_canvas(
                 target_path,
                 clear_for_demo=clear_items,
+                clear_fixtures_in_rects=clear_fx_rects,
                 fit_bounds=tuple(fit_bounds) if fit_bounds and len(fit_bounds) == 4 else None,
             )
         elif kind == "set_view_mode":
@@ -3831,6 +3849,7 @@ class DemoReplayController:
                     "Selecting fixture to adjust placement & settings...",
                 )
         elif kind == "enter_3d":
+            self._close_lingering_dialogs()
             self._cursor_visible = False
             if self._ui_actor is not None:
                 self._ui_actor.state.cursor_visible = False
@@ -4601,6 +4620,26 @@ class DemoReplayController:
                 best = entry
         return best
 
+    def _close_lingering_dialogs(self) -> None:
+        """Close any open transient dialogs/floating browsers before 3D reveals or plan loads."""
+        if self._ui_actor is not None:
+            for dlg in list(self._ui_actor.find_transient_dialogs()):
+                try:
+                    dlg.close()
+                except Exception:
+                    pass
+        for attr in ("_fixture_browser_win", "_kitchen_layout_win"):
+            win = getattr(self.app, attr, None)
+            if win is not None:
+                try:
+                    win.close()
+                except Exception:
+                    pass
+                try:
+                    setattr(self.app, attr, None)
+                except Exception:
+                    pass
+
     def _begin_ui_step(self, step: DemoStep) -> None:
         from .pro_helpers import iter_widget_tree
 
@@ -4883,6 +4922,304 @@ class DemoReplayController:
             self._finish_ui_step()
             return
 
+        if kind == "ui_fit_bounds":
+            bounds = payload.get("bounds")
+            if bounds and len(bounds) == 4:
+                self._fit_canvas_bounds(tuple(float(v) for v in bounds))
+                self.canvas.queue_draw()
+            self._finish_ui_step()
+            return
+
+        if kind == "ui_open_dialog_action":
+            from gi.repository import GLib
+
+            action = str(payload.get("action", "")).strip().lower()
+            settle_ms = int(payload.get("settle_ms", 260))
+
+            def _invoke_action() -> None:
+                if action == "fixture_browser" and hasattr(self.app, "_open_fixture_browser"):
+                    self.app._open_fixture_browser()
+                elif action == "kitchen_layout" and hasattr(self.app, "_open_kitchen_layout_dialog"):
+                    self.app._open_kitchen_layout_dialog()
+                elif action == "import_material" and hasattr(self.app, "show_import_material_dialog"):
+                    self.app.show_import_material_dialog()
+                elif action == "import_3d_asset" and hasattr(self.app, "show_import_3d_asset_dialog"):
+                    self.app.show_import_3d_asset_dialog()
+                GLib.timeout_add(max(40, settle_ms), lambda: (self._finish_ui_step(), False)[1])
+
+            target = str(payload.get("move_to_target", "") or "").strip()
+            if target:
+                widget = self._resolve_ui_widget(target)
+                if widget is not None:
+                    actor.move_to_widget(
+                        widget,
+                        duration_sec=float(payload.get("move_duration", 0.34)),
+                        on_done=_invoke_action,
+                    )
+                    return
+            _invoke_action()
+            return
+
+        if kind == "ui_load_dialog_file":
+            from gi.repository import GLib
+
+            title_hint = str(payload.get("dialog_title", ""))
+            file_path = str(payload.get("path", "") or "").strip()
+            settle_ms = int(payload.get("settle_ms", 480))
+            retries = {"n": 0}
+
+            def _try_load_file() -> bool:
+                dlg = self._resolve_active_dialog(title_hint)
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 20:
+                        return True
+                    self._finish_ui_step()
+                    return False
+                entry = (
+                    getattr(dlg, "path_entry", None)
+                    or getattr(dlg, "file_entry", None)
+                )
+
+                def _apply_file() -> None:
+                    def _do_set() -> bool:
+                        try:
+                            if hasattr(dlg, "_set_selected_path"):
+                                dlg._set_selected_path(file_path)
+                            elif hasattr(dlg, "_set_source_file"):
+                                dlg._set_source_file(file_path)
+                        except Exception as exc:
+                            print(f"[demo-replay] ui_load_dialog_file warning: {exc}")
+                        GLib.timeout_add(
+                            max(60, settle_ms),
+                            lambda: (self._finish_ui_step(), False)[1],
+                        )
+                        return False
+
+                    GLib.timeout_add(220, _do_set)
+
+                if entry is not None:
+                    actor.move_to_widget(
+                        entry,
+                        duration_sec=float(payload.get("move_duration", 0.34)),
+                        on_done=_apply_file,
+                    )
+                else:
+                    _apply_file()
+                return False
+
+            if _try_load_file():
+                GLib.timeout_add(60, _try_load_file)
+            return
+
+        if kind == "ui_dialog_type":
+            from gi.repository import GLib
+
+            title_hint = str(payload.get("dialog_title", ""))
+            widget_attr = str(payload.get("widget_attr", "entry"))
+            text = str(payload.get("text", ""))
+            ms_per_char = int(payload.get("ms_per_char", 55))
+            clear_first = bool(payload.get("clear_first", True))
+            retries = {"n": 0}
+
+            def _try_dlg_type() -> bool:
+                dlg = self._resolve_active_dialog(title_hint)
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 20:
+                        return True
+                    self._finish_ui_step()
+                    return False
+                entry = getattr(dlg, widget_attr, None)
+                if entry is None:
+                    self._finish_ui_step()
+                    return False
+                actor.type_into_entry(
+                    entry,
+                    text,
+                    ms_per_char=ms_per_char,
+                    clear_first=clear_first,
+                    activate=False,
+                    move_duration=float(payload.get("move_duration", 0.32)),
+                    on_done=self._finish_ui_step,
+                )
+                return False
+
+            if _try_dlg_type():
+                GLib.timeout_add(60, _try_dlg_type)
+            return
+
+        if kind == "ui_dialog_select_combo":
+            from gi.repository import GLib
+
+            title_hint = str(payload.get("dialog_title", ""))
+            widget_attr = str(payload.get("widget_attr", ""))
+            selection = str(payload.get("selection", ""))
+            hold_ms = int(payload.get("hold_open_ms", 480))
+            retries = {"n": 0}
+
+            def _try_dlg_combo() -> bool:
+                dlg = self._resolve_active_dialog(title_hint)
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 20:
+                        return True
+                    self._finish_ui_step()
+                    return False
+                combo = getattr(dlg, widget_attr, None)
+                if combo is None:
+                    self._finish_ui_step()
+                    return False
+                actor.select_dropdown_item(
+                    combo,
+                    selection,
+                    hold_open_ms=hold_ms,
+                    move_duration=float(payload.get("move_duration", 0.34)),
+                    on_done=self._finish_ui_step,
+                )
+                return False
+
+            if _try_dlg_combo():
+                GLib.timeout_add(60, _try_dlg_combo)
+            return
+
+        if kind == "ui_dialog_toggle_switch":
+            from gi.repository import GLib
+
+            title_hint = str(payload.get("dialog_title", ""))
+            widget_attr = str(payload.get("widget_attr", ""))
+            desired = payload.get("active")
+            retries = {"n": 0}
+
+            def _try_dlg_toggle() -> bool:
+                dlg = self._resolve_active_dialog(title_hint)
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 20:
+                        return True
+                    self._finish_ui_step()
+                    return False
+                sw = getattr(dlg, widget_attr, None)
+                if sw is None:
+                    self._finish_ui_step()
+                    return False
+                cur = bool(sw.get_active()) if hasattr(sw, "get_active") else False
+                should_click = desired is None or (cur != bool(desired))
+                if should_click:
+                    actor.click_widget(
+                        sw,
+                        move_duration=float(payload.get("move_duration", 0.32)),
+                        hold_ms=160,
+                        on_done=self._finish_ui_step,
+                    )
+                else:
+                    actor.move_to_widget(sw, duration_sec=0.28, on_done=self._finish_ui_step)
+                return False
+
+            if _try_dlg_toggle():
+                GLib.timeout_add(60, _try_dlg_toggle)
+            return
+
+        if kind == "ui_fixture_browser_pick":
+            from gi.repository import GLib
+
+            title_hint = str(payload.get("dialog_title", "Cabinet, Fixture"))
+            symbol = str(payload.get("symbol", "") or "").strip()
+            click_place = bool(payload.get("click_place", True))
+            rot_deg = payload.get("rotation_deg")
+            close_after = bool(payload.get("close_after", False))
+            retries = {"n": 0}
+
+            def _try_pick() -> bool:
+                dlg = self._resolve_active_dialog(title_hint)
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 20:
+                        return True
+                    self._finish_ui_step()
+                    return False
+                card_map = getattr(dlg, "_card_symbols", {}) or {}
+                target_child = None
+                for child, sym in card_map.items():
+                    if symbol and sym == symbol:
+                        target_child = child
+                        break
+                if target_child is None and not symbol and card_map:
+                    target_child = next(iter(card_map.keys()))
+
+                def _after_card_click() -> None:
+                    if target_child is not None and hasattr(dlg, "flowbox"):
+                        try:
+                            dlg.flowbox.select_child(target_child)
+                        except Exception:
+                            pass
+                    if symbol:
+                        dlg.selected_symbol = symbol
+                        self.canvas.active_fixture_type = symbol
+
+                    def _do_place_btn() -> bool:
+                        place_btn = getattr(dlg, "place_btn", None)
+                        def _finalize_pick() -> None:
+                            if rot_deg is not None:
+                                self.canvas.active_fixture_rotation = float(rot_deg) % 360.0
+                            if symbol:
+                                self.canvas.active_fixture_type = symbol
+                            if hasattr(self.canvas, "set_tool_mode"):
+                                self.canvas.set_tool_mode("add_fixture")
+                            if close_after:
+                                try:
+                                    dlg.close()
+                                except Exception:
+                                    pass
+                            self._finish_ui_step()
+
+                        if click_place and place_btn is not None:
+                            actor.click_widget(
+                                place_btn,
+                                move_duration=0.34,
+                                hold_ms=150,
+                                on_done=_finalize_pick,
+                            )
+                        else:
+                            _finalize_pick()
+                        return False
+
+                    GLib.timeout_add(300, _do_place_btn)
+
+                if target_child is not None:
+                    actor.click_widget(
+                        target_child,
+                        move_duration=float(payload.get("move_duration", 0.36)),
+                        hold_ms=160,
+                        on_done=_after_card_click,
+                    )
+                else:
+                    _after_card_click()
+                return False
+
+            if _try_pick():
+                GLib.timeout_add(80, _try_pick)
+            return
+
+        if kind == "ui_set_fixture_tool":
+            symbol = str(payload.get("symbol", "") or "").strip()
+            rot_deg = float(payload.get("rotation_deg", 0.0)) % 360.0
+            if symbol:
+                self.canvas.active_fixture_type = symbol
+            self.canvas.active_fixture_rotation = rot_deg
+            if hasattr(self.canvas, "set_tool_mode"):
+                self.canvas.set_tool_mode("add_fixture")
+            if payload.get("close_browser", False):
+                fb = getattr(self.app, "_fixture_browser_win", None)
+                if fb is not None:
+                    try:
+                        fb.close()
+                    except Exception:
+                        pass
+            self.canvas.queue_draw()
+            self._finish_ui_step()
+            return
+
         if kind == "ui_set_spin":
             widget = self._resolve_ui_widget(str(payload.get("target", "")))
             actor.set_spin_value(
@@ -4902,8 +5239,24 @@ class DemoReplayController:
             idx = int(payload.get("index", -1))
             if obj_type == "room":
                 rooms = list(getattr(self.canvas, "rooms", []) or [])
-                if rooms and (-len(rooms) <= idx < len(rooms)):
+                room_name = str(payload.get("room_name", "") or "").strip().lower()
+                if room_name:
+                    for rm in rooms:
+                        if room_name in str(getattr(rm, "name", "") or "").lower():
+                            item = {"type": "room", "object": rm}
+                            break
+                if item is None and rooms and (-len(rooms) <= idx < len(rooms)):
                     item = {"type": "room", "object": rooms[idx]}
+            elif obj_type == "fixture":
+                fixtures = list(getattr(self.canvas, "fixtures", []) or [])
+                if "point" in payload and fixtures:
+                    px, py = float(payload["point"][0]), float(payload["point"][1])
+                    sym_hint = str(payload.get("symbol", "") or "").strip()
+                    cands = [f for f in fixtures if not sym_hint or getattr(f, "symbol_type", "") == sym_hint] or fixtures
+                    best_f = min(cands, key=lambda f: math.hypot(float(getattr(f, "x", 0.0)) - px, float(getattr(f, "y", 0.0)) - py))
+                    item = {"type": "fixture", "object": best_f}
+                elif fixtures and (-len(fixtures) <= idx < len(fixtures)):
+                    item = {"type": "fixture", "object": fixtures[idx]}
             elif obj_type == "text":
                 texts = list(getattr(self.canvas, "texts", []) or [])
                 if texts:
@@ -5013,10 +5366,21 @@ class DemoReplayController:
                         actor.move_to_widget(chk, duration_sec=0.30, on_done=self._finish_ui_step)
                     return
 
-            # Click Button on property page
+            # Click Button on property page (by attribute name or visible label)
             button_field = payload.get("button_field")
-            if button_field is not None and page is not None:
-                btn = getattr(page, str(button_field), None)
+            button_label = payload.get("button_label")
+            if (button_field is not None or button_label is not None) and page is not None:
+                btn = getattr(page, str(button_field), None) if button_field is not None else None
+                if btn is None and button_label:
+                    from .ui_actor import _extract_widget_label
+
+                    needle = str(button_label).strip().lower()
+                    for w in iter_widget_tree(page):
+                        if type(w).__name__ in ("Button", "ToggleButton"):
+                            lbl = _extract_widget_label(w).strip().lower()
+                            if needle in lbl:
+                                btn = w
+                                break
                 if btn is not None:
                     actor.click_widget(
                         btn,

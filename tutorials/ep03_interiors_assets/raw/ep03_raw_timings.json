@@ -1,0 +1,91 @@
+{
+  "metadata": {
+    "plan": "2 Bed 1.5 Bath 1200 sq ft.esk",
+    "plan_path": "/home/andrew/Documents/Python_Projects/EstiSketch/examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk",
+    "scenario_id": "scenario_ep3_interiors_assets",
+    "scenario_target_sec": 143.7,
+    "speed": 1.0,
+    "recorded": true,
+    "realistic_object_placement": true,
+    "act_targets": {
+      "act1_sec": 110.0,
+      "act2_sec": 48.0,
+      "act3_sec": 16.0
+    }
+  },
+  "total_runtime_sec": 152.704,
+  "total_runtime_timecode": "02:32.7",
+  "act_totals": {
+    "1": 43.921,
+    "2": 49.121,
+    "3": 59.662
+  },
+  "phases": [
+    {
+      "act": 1,
+      "label": "Hook: Bathroom Remodel Before & After",
+      "start_sec": 0.0,
+      "end_sec": 24.225,
+      "duration_sec": 24.225,
+      "start_timecode": "00:00.0",
+      "end_timecode": "00:24.2",
+      "demo_start_sec": 0.0,
+      "demo_end_sec": 23.6
+    },
+    {
+      "act": 1,
+      "label": "Kitchens & Cabinets",
+      "start_sec": 24.225,
+      "end_sec": 43.922,
+      "duration_sec": 19.696,
+      "start_timecode": "00:24.2",
+      "end_timecode": "00:43.9",
+      "demo_start_sec": 23.6,
+      "demo_end_sec": 42.9
+    },
+    {
+      "act": 2,
+      "label": "3D Asset Library & Placement",
+      "start_sec": 43.922,
+      "end_sec": 73.931,
+      "duration_sec": 30.009,
+      "start_timecode": "00:43.9",
+      "end_timecode": "01:13.9",
+      "demo_start_sec": 42.9,
+      "demo_end_sec": 69.9
+    },
+    {
+      "act": 2,
+      "label": "Electrical & HVAC (MEP)",
+      "start_sec": 73.931,
+      "end_sec": 93.042,
+      "duration_sec": 19.112,
+      "start_timecode": "01:13.9",
+      "end_timecode": "01:33.0",
+      "demo_start_sec": 69.9,
+      "demo_end_sec": 87.5
+    },
+    {
+      "act": 3,
+      "label": "Custom Materials & .GLB Imports",
+      "start_sec": 93.042,
+      "end_sec": 124.569,
+      "duration_sec": 31.527,
+      "start_timecode": "01:33.0",
+      "end_timecode": "02:04.6",
+      "demo_start_sec": 87.5,
+      "demo_end_sec": 115.6
+    },
+    {
+      "act": 3,
+      "label": "3D Reveal: Furnished Interior Cutaway",
+      "start_sec": 124.569,
+      "end_sec": 152.704,
+      "duration_sec": 28.135,
+      "start_timecode": "02:04.6",
+      "end_timecode": "02:32.7",
+      "demo_start_sec": 115.6,
+      "demo_end_sec": 143.7
+    }
+  ]
+}

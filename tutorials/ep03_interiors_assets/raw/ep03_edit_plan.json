@@ -1,0 +1,198 @@
+{
+  "raw_video": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep03_interiors_assets/raw/ep03_raw.mp4",
+  "raw_duration_sec": 153.333,
+  "total_timeline_sec": 158.987,
+  "end_card_start_sec": 147.987,
+  "end_card_duration_sec": 11.0,
+  "title_card_duration_sec": 7.5,
+  "segments": [
+    {
+      "label": "Opener Hook (Bathroom Remodel Before/After)",
+      "src_start": 0.0,
+      "src_end": 24.225,
+      "speed": 1.0,
+      "tl_start": 0.0,
+      "tl_end": 24.225,
+      "tl_dur": 24.225
+    },
+    {
+      "label": "Kitchens & Cabinets (Layout + Run)",
+      "src_start": 24.225,
+      "src_end": 43.922,
+      "speed": 1.0,
+      "tl_start": 24.225,
+      "tl_end": 43.922,
+      "tl_dur": 19.697
+    },
+    {
+      "label": "3D Asset Library (Browse, Search & Place)",
+      "src_start": 43.922,
+      "src_end": 73.931,
+      "speed": 1.0,
+      "tl_start": 43.922,
+      "tl_end": 73.931,
+      "tl_dur": 30.009
+    },
+    {
+      "label": "Electrical Category Browser (1x)",
+      "src_start": 73.931,
+      "src_end": 77.753,
+      "speed": 1.0,
+      "tl_start": 73.931,
+      "tl_end": 77.753,
+      "tl_dur": 3.822
+    },
+    {
+      "label": "Electrical Placement Sweep (1.65x)",
+      "src_start": 77.753,
+      "src_end": 85.78,
+      "speed": 1.65,
+      "tl_start": 77.753,
+      "tl_end": 82.618,
+      "tl_dur": 4.865
+    },
+    {
+      "label": "HVAC Category Browser (1x)",
+      "src_start": 85.78,
+      "src_end": 88.838,
+      "speed": 1.0,
+      "tl_start": 82.618,
+      "tl_end": 85.676,
+      "tl_dur": 3.058
+    },
+    {
+      "label": "HVAC Placement Sweep (1.65x)",
+      "src_start": 88.838,
+      "src_end": 92.278,
+      "speed": 1.65,
+      "tl_start": 85.676,
+      "tl_end": 87.76,
+      "tl_dur": 2.085
+    },
+    {
+      "label": "MEP Wrap (1x)",
+      "src_start": 92.278,
+      "src_end": 93.042,
+      "speed": 1.0,
+      "tl_start": 87.76,
+      "tl_end": 88.525,
+      "tl_dur": 0.764
+    },
+    {
+      "label": "Floor Patterns, PBR Material & .GLB Import (1x)",
+      "src_start": 93.042,
+      "src_end": 124.569,
+      "speed": 1.0,
+      "tl_start": 88.525,
+      "tl_end": 120.052,
+      "tl_dur": 31.527
+    },
+    {
+      "label": "3D Interior Cutaway Pan (1x)",
+      "src_start": 124.569,
+      "src_end": 153.104,
+      "speed": 1.0,
+      "tl_start": 120.052,
+      "tl_end": 148.587,
+      "tl_dur": 28.535
+    }
+  ],
+  "lower_thirds": [
+    {
+      "file": "lt_01_kitchens_cabinets.png",
+      "title": "Kitchens & Cabinets",
+      "start_sec": 24.83,
+      "duration_sec": 4.8
+    },
+    {
+      "file": "lt_02_3d_asset_library.png",
+      "title": "3D Asset Library",
+      "start_sec": 44.52,
+      "duration_sec": 4.8
+    },
+    {
+      "file": "lt_03_electrical_hvac.png",
+      "title": "Electrical & HVAC",
+      "start_sec": 74.53,
+      "duration_sec": 4.8
+    },
+    {
+      "file": "lt_04_custom_materials_glb.png",
+      "title": "Custom Materials & .GLB Imports",
+      "start_sec": 89.12,
+      "duration_sec": 5.2
+    }
+  ],
+  "voiceover_cues": [
+    {
+      "start_sec": 0.8,
+      "text": "Welcome back to EstiSketch! In Episode 3, we're designing interiors\u2014parametric kitchens, the 3D Asset Library, electrical and HVAC plans, and custom textures and 3D imports."
+    },
+    {
+      "start_sec": 12.8,
+      "text": "Here's a quick bathroom remodel before and after, comparing the existing layout against the updated design in both 2D and live 3D."
+    },
+    {
+      "start_sec": 24.83,
+      "text": "Start with the Kitchen and Bath Layout Generator. Choose Island Kitchen, quartz counters, and upper cabinets, click once along the north wall, then use Cabinet Run to pack a matching row down the west wall."
+    },
+    {
+      "start_sec": 44.52,
+      "text": "Next, open the 3D Asset Library to browse appliances, plumbing, furniture, lighting, decor, and outdoor items\u2014each with crisp 3D thumbnails."
+    },
+    {
+      "start_sec": 56.12,
+      "text": "Type in the search box to filter fast: drop in a French-door fridge, a farmhouse apron sink under the window, a living room sofa, and two pendant lights centered over the island."
+    },
+    {
+      "start_sec": 74.33,
+      "text": "Coordinate MEP right on the same plan: add outlets, GFCIs, switches, a main panel, and a ceiling fan\u2014then switch to HVAC for supply vents, a return grill, and a wall-mounted mini-split."
+    },
+    {
+      "start_sec": 89.12,
+      "text": "In Properties, swap room floor patterns live\u2014herringbone wood in the living room and staggered offset tile in the kitchen."
+    },
+    {
+      "start_sec": 97.73,
+      "text": "Click Import Material to load a seamless white oak plank texture, pick Fine Furniture Wood, and save it right to your library."
+    },
+    {
+      "start_sec": 108.12,
+      "text": "Then use Import OBJ or 3D to load a custom GLB bench\u2014EstiSketch generates its 2D plan symbol automatically so you can place it straight into the room."
+    },
+    {
+      "start_sec": 120.85,
+      "text": "Finally, flip into 3D with roofs and ceilings hidden for a full interior cutaway. Every cabinet, pendant, appliance, sofa, custom bench, and bathroom fixture comes together in real time\u2014ready for client walkthroughs."
+    },
+    {
+      "start_sec": 148.59,
+      "text": "Thanks for watching! Next in Episode 4: blueprint tracing, live 3D lighting, and photorealistic raytracing. Subscribe so you don't miss it."
+    }
+  ],
+  "music_duck_keyframes": [
+    {
+      "t": 0.0,
+      "v": 0.25
+    },
+    {
+      "t": 0.9,
+      "v": 0.11
+    },
+    {
+      "t": 147.39,
+      "v": 0.11
+    },
+    {
+      "t": 147.99,
+      "v": 0.24
+    },
+    {
+      "t": 155.39,
+      "v": 0.26
+    },
+    {
+      "t": 158.99,
+      "v": 0.0
+    }
+  ]
+}

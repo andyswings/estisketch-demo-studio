@@ -63,6 +63,14 @@ VALID_STEP_KINDS: frozenset[str] = frozenset(
         "ui_finish_wall_chain",
         "ui_edit_selected_property",
         "ui_set_spin",
+        "ui_fit_bounds",
+        "ui_open_dialog_action",
+        "ui_load_dialog_file",
+        "ui_dialog_type",
+        "ui_dialog_select_combo",
+        "ui_dialog_toggle_switch",
+        "ui_fixture_browser_pick",
+        "ui_set_fixture_tool",
     }
 )
 
@@ -3234,6 +3242,1000 @@ def scenario_ep2_multistory_framing(
     return _choreography_from_steps(snapshot, steps, target_total_sec=None)
 
 
+# ---------------------------------------------------------------------------
+# Episode 3: Interiors, Kitchens, Fixtures & 3D Asset Library (Core Tutorial)
+# ---------------------------------------------------------------------------
+
+def scenario_ep3_interiors_assets(
+    snapshot: DemoProjectSnapshot,
+    config: DemoReplayConfig | None = None,
+) -> DemoChoreography:
+    """Core EstiSketch tutorial Ep 3: Interiors, Kitchens & 3D Asset Library.
+
+    Strictly covers open-source EstiSketch core features with human-like
+    ``UIActor`` automation:
+    1. Hook: Before-and-after Bathroom Remodel comparison (2D & 3D, ceilings OFF)
+    2. Kitchens & Cabinets: ``KitchenLayoutDialog`` island + ``draw_cabinet_run``
+    3. 3D Asset Library: ``FixtureBrowserDialog`` category browsing, search & placement
+    4. Electrical & HVAC (MEP): outlets, GFCIs, switches, panel, fan, vents, mini-split
+    5. Custom Materials, Floor Patterns & Custom ``.glb`` Asset + Properties Dock
+    6. 3D Interior Cutaway Reveal: pan across furnished kitchen, living & baths
+    """
+    from pathlib import Path
+
+    sample_dir = (
+        Path(__file__).resolve().parents[2]
+        / "tutorials"
+        / "ep03_interiors_assets"
+        / "sample_imports"
+    )
+    oak_tex_path = str(sample_dir / "custom_white_oak_plank.png")
+    bench_glb_path = str(sample_dir / "custom_bench_prop.glb")
+
+    steps: list[DemoStep] = []
+
+    # ── Phase 1: Hook — Bathroom Remodel Before & After (2D & 3D) ──────────
+    p1 = "Hook: Bathroom Remodel Before & After"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/bathroom_remodel/Existing Bathroom.esk",
+                    "show_properties": False,
+                    "fit_bounds": (-18.0, -18.0, 186.0, 126.0),
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=3.0, payload={}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:3d", "move_duration": 0.36},
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="enter_3d",
+                duration=0.8,
+                payload={
+                    "time_of_day": 13.5,
+                    "keep_view_mode": True,
+                    # 0 roofs -> ceilings MUST be OFF for clear interior view
+                    "hide_ceilings": True,
+                    "initial_orbit_dx": -40.0,
+                    "initial_orbit_dy": 58.0,
+                    "initial_zoom_delta": 1.6,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="orbit_3d",
+                duration=5.5,
+                payload={
+                    "orbit_dx": 65.0,
+                    "orbit_dy": 4.0,
+                    "zoom_delta": 0.15,
+                    "sun_start": 13.5,
+                    "sun_end": 14.0,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "view:2d", "move_duration": 0.32},
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/bathroom_remodel/Remodel Bathroom.esk",
+                    "show_properties": False,
+                    "fit_bounds": (-18.0, -18.0, 186.0, 126.0),
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=3.0, payload={}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:3d", "move_duration": 0.36},
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="enter_3d",
+                duration=0.8,
+                payload={
+                    "time_of_day": 13.8,
+                    "keep_view_mode": True,
+                    "hide_ceilings": True,
+                    "initial_orbit_dx": -40.0,
+                    "initial_orbit_dy": 58.0,
+                    "initial_zoom_delta": 1.6,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="orbit_3d",
+                duration=6.5,
+                payload={
+                    "orbit_dx": 75.0,
+                    "orbit_dy": -4.0,
+                    "zoom_delta": 0.20,
+                    "sun_start": 13.8,
+                    "sun_end": 14.4,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "view:2d", "move_duration": 0.32},
+            ),
+        ]
+    )
+
+    # ── Phase 2: Kitchens & Cabinets (KitchenLayoutDialog + draw_cabinet_run)
+    p2 = "Kitchens & Cabinets"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="load_plan",
+                duration=0.8,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk",
+                    # Clear old kitchen work zone + living room sofa slot so we place them live
+                    "clear_fixtures_in_rects": [
+                        (0.0, 0.0, 158.0, 162.0),
+                        (75.0, 185.0, 155.0, 225.0),
+                    ],
+                    "show_properties": True,
+                    "fit_bounds": (-22.0, -22.0, 254.0, 186.0),
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.0, payload={}),
+            # Open Kitchen & Bath Layout Generator via toolbar flyout
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_open_menu",
+                duration=1.1,
+                payload={
+                    "menu": "flyout:interior",
+                    "item": "Kitchen & Bath Layout (K)",
+                    "hold_open_ms": 540,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Kitchen & Vanity Layout",
+                    "widget_attr": "preset_combo",
+                    "selection": "island",
+                    "hold_open_ms": 520,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_dialog_toggle_switch",
+                duration=0.6,
+                payload={
+                    "dialog_title": "Kitchen & Vanity Layout",
+                    "widget_attr": "uppers_switch",
+                    "active": True,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_dialog_toggle_switch",
+                duration=0.6,
+                payload={
+                    "dialog_title": "Kitchen & Vanity Layout",
+                    "widget_attr": "appliances_switch",
+                    "active": False,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_dialog_select_combo",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Kitchen & Vanity Layout",
+                    "widget_attr": "material_combo",
+                    "selection": "quartz",
+                    "hold_open_ms": 460,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={
+                    "target": "dialog_widget:Kitchen & Vanity Layout|run_a_spin",
+                    "move_duration": 0.25,
+                    "hold_ms": 60,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_set_spin",
+                duration=0.7,
+                payload={
+                    "target": "dialog_widget:Kitchen & Vanity Layout|run_a_spin",
+                    "value": 96.0,
+                    "hold_ms": 180,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_set_spin",
+                duration=0.7,
+                payload={
+                    "target": "dialog_widget:Kitchen & Vanity Layout|run_b_spin",
+                    "value": 108.0,
+                    "hold_ms": 220,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.8, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={
+                    "target": "dialog_btn:Kitchen & Vanity Layout|Place Layout",
+                    "move_duration": 0.34,
+                },
+            ),
+            # Anchor North island kitchen at (45, 3) -> island sits cleanly at x=[62,124], y=[69,105]
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_canvas",
+                duration=0.9,
+                payload={"point": (45.0, 3.0), "move_duration": 0.55},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.4, payload={}),
+            # Now draw a custom West wall base+upper cabinet run via draw_cabinet_run
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_open_menu",
+                duration=1.1,
+                payload={
+                    "menu": "flyout:interior",
+                    "item": "Cabinet Run (Shift+K)",
+                    "hold_open_ms": 500,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_canvas",
+                duration=0.8,
+                payload={"point": (3.0, 12.0), "move_duration": 0.45},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_canvas",
+                duration=1.0,
+                payload={"point": (3.0, 96.0), "move_duration": 0.65},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.5,
+                payload={"target": "tool:select", "move_duration": 0.28},
+            ),
+        ]
+    )
+
+    # ── Phase 3: 3D Asset Library (fixture_browser) ────────────────────────
+    p3 = "3D Asset Library & Placement"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_fit_bounds",
+                duration=0.5,
+                payload={"bounds": (-24.0, -24.0, 266.0, 386.0)},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_open_menu",
+                duration=1.1,
+                payload={
+                    "menu": "flyout:interior",
+                    "item": "Fixture / Electrical / HVAC (F)",
+                    "hold_open_ms": 520,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            # Visibly browse library categories so viewers see 3D thumbnails
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "kitchen_appliance",
+                    "hold_open_ms": 560,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "bathroom_fixture",
+                    "hold_open_ms": 560,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "living_furniture",
+                    "hold_open_ms": 560,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "lighting_ventilation",
+                    "hold_open_ms": 520,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "decor_plants",
+                    "hold_open_ms": 520,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "outdoor_site",
+                    "hold_open_ms": 520,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_select_combo",
+                duration=0.8,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "all",
+                    "hold_open_ms": 380,
+                },
+            ),
+            # 1) Search & place French-door refrigerator
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_type",
+                duration=1.1,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "search_entry",
+                    "text": "French",
+                    "ms_per_char": 62,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.6, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_fixture_browser_pick",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "symbol": "refrigerator_french_door",
+                    "rotation_deg": 270.0,
+                    "close_after": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_canvas",
+                duration=0.9,
+                payload={"point": (19.0, 128.0), "move_duration": 0.52},
+            ),
+            # 2) Search & place Farmhouse Apron Sink under North window
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_open_dialog_action",
+                duration=0.6,
+                payload={"action": "fixture_browser", "settle_ms": 280},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_type",
+                duration=1.2,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "search_entry",
+                    "text": "Farmhouse",
+                    "ms_per_char": 60,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.6, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_fixture_browser_pick",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "symbol": "farmhouse_apron_sink",
+                    "rotation_deg": 0.0,
+                    "close_after": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_canvas",
+                duration=0.9,
+                payload={"point": (63.0, 15.0), "move_duration": 0.50},
+            ),
+            # 3) Search & place Sofa in Living Room
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_open_dialog_action",
+                duration=0.6,
+                payload={"action": "fixture_browser", "settle_ms": 280},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_type",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "search_entry",
+                    "text": "Sofa",
+                    "ms_per_char": 62,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.6, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_fixture_browser_pick",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "symbol": "sofa",
+                    "rotation_deg": 0.0,
+                    "close_after": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_canvas",
+                duration=0.9,
+                payload={"point": (114.0, 204.0), "move_duration": 0.50},
+            ),
+            # 4) Search & place 2 Pendant Lights over the kitchen island
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_open_dialog_action",
+                duration=0.6,
+                payload={"action": "fixture_browser", "settle_ms": 280},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_dialog_type",
+                duration=1.1,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "search_entry",
+                    "text": "Pendant",
+                    "ms_per_char": 60,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.6, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_fixture_browser_pick",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "symbol": "pendant_light",
+                    "rotation_deg": 0.0,
+                    "close_after": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_canvas",
+                duration=0.8,
+                payload={"point": (76.0, 87.0), "move_duration": 0.45},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_canvas",
+                duration=0.8,
+                payload={"point": (110.0, 87.0), "move_duration": 0.42},
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.0, payload={}),
+        ]
+    )
+
+    # ── Phase 4: Electrical & HVAC (MEP Coordination) ──────────────────────
+    p4 = "Electrical & HVAC (MEP)"
+    steps.extend(
+        [
+            # Show Electrical category in Fixture Browser
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_dialog_action",
+                duration=0.6,
+                payload={"action": "fixture_browser", "settle_ms": 280},
+            ),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_dialog_type",
+                duration=0.5,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "search_entry",
+                    "text": "",
+                    "ms_per_char": 20,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "electrical",
+                    "hold_open_ms": 580,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_fixture_browser_pick",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "symbol": "outlet_duplex",
+                    "rotation_deg": 270.0,
+                    "close_after": True,
+                },
+            ),
+            # Duplex outlets
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (8.0, 224.0), "move_duration": 0.36}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (8.0, 316.0), "move_duration": 0.36}),
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "outlet_duplex", "rotation_deg": 180.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (182.0, 353.0), "move_duration": 0.36}),
+            # GFCI kitchen outlets
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "outlet_gfci", "rotation_deg": 0.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (94.0, 6.0), "move_duration": 0.36}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (136.0, 6.0), "move_duration": 0.34}),
+            # Wall switches
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "switch_single", "rotation_deg": 180.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (166.0, 353.0), "move_duration": 0.36}),
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "switch_single", "rotation_deg": 90.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (234.0, 152.0), "move_duration": 0.36}),
+            # Electrical panel on utility partition wall
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "electrical_panel", "rotation_deg": 90.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.8, payload={"point": (234.0, 26.0), "move_duration": 0.42}),
+            # Ceiling fan centered in Living Room
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "ceiling_fan", "rotation_deg": 0.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.8, payload={"point": (118.0, 276.0), "move_duration": 0.42}),
+            # HVAC category in Fixture Browser
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_dialog_action",
+                duration=0.6,
+                payload={"action": "fixture_browser", "settle_ms": 280},
+            ),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_dialog_select_combo",
+                duration=1.0,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "mechanical_utility",
+                    "hold_open_ms": 580,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_fixture_browser_pick",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Cabinet, Fixture",
+                    "symbol": "hvac_supply_floor",
+                    "rotation_deg": 0.0,
+                    "close_after": True,
+                },
+            ),
+            # Floor supply vents
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (54.0, 348.0), "move_duration": 0.36}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (152.0, 28.0), "move_duration": 0.36}),
+            # Wall return vent
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "hvac_return_wall", "rotation_deg": 90.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.7, payload={"point": (234.0, 248.0), "move_duration": 0.38}),
+            # Mini-split indoor head unit on West Living Room wall
+            DemoStep(act=2, phase=p4, kind="ui_set_fixture_tool", duration=0.15, payload={"symbol": "mini_split_indoor", "rotation_deg": 270.0}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=0.8, payload={"point": (10.0, 196.0), "move_duration": 0.42}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_click_widget",
+                duration=0.5,
+                payload={"target": "tool:select", "move_duration": 0.28},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.0, payload={}),
+        ]
+    )
+
+    # ── Phase 5: Custom Materials, Floor Patterns & Custom .GLB Asset ──────
+    p5 = "Custom Materials & .GLB Imports"
+    steps.extend(
+        [
+            # Floor patterns via PropertiesDock
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=1.2,
+                payload={
+                    "object_type": "room",
+                    "room_name": "Living Room",
+                    "dropdown_field": "pattern_combo",
+                    "dropdown_selection": "herringbone",
+                    "hold_open_ms": 540,
+                },
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.8, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=0.8,
+                payload={
+                    "object_type": "room",
+                    "room_name": "Living Room",
+                    "spin_field": "pattern_scale_spin",
+                    "spin_value": 1.25,
+                    "hold_ms": 260,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=1.2,
+                payload={
+                    "object_type": "room",
+                    "room_name": "Kitchen & Dining",
+                    "dropdown_field": "pattern_combo",
+                    "dropdown_selection": "tile_offset_half",
+                    "hold_open_ms": 540,
+                },
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.0, payload={}),
+            # Select kitchen island & launch MaterialImporterDialog right from PropertiesDock
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=0.9,
+                payload={
+                    "object_type": "fixture",
+                    "symbol": "island_cabinet",
+                    "point": (93.0, 87.0),
+                    "button_label": "Import Material",
+                },
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.6, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_load_dialog_file",
+                duration=1.1,
+                payload={
+                    "dialog_title": "Import PBR Material",
+                    "path": oak_tex_path,
+                    "settle_ms": 480,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_dialog_type",
+                duration=1.4,
+                payload={
+                    "dialog_title": "Import PBR Material",
+                    "widget_attr": "name_entry",
+                    "text": "Custom White Oak Plank",
+                    "ms_per_char": 50,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_dialog_select_combo",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Import PBR Material",
+                    "widget_attr": "category_combo",
+                    "selection": "Wood",
+                    "hold_open_ms": 460,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_dialog_select_combo",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Import PBR Material",
+                    "widget_attr": "style_combo",
+                    "selection": "wood_fine",
+                    "hold_open_ms": 480,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.8,
+                payload={
+                    "target": "dialog_widget:Import PBR Material|import_btn",
+                    "move_duration": 0.34,
+                },
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.2, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={
+                    "target": "dialog_btn:Import PBR Material|Close",
+                    "move_duration": 0.30,
+                },
+            ),
+            # Import custom .GLB 3D prop directly via AssetImportDialog (clean, unobstructed)
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_dialog_action",
+                duration=0.7,
+                payload={"action": "import_3d_asset", "settle_ms": 380},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_load_dialog_file",
+                duration=1.3,
+                payload={
+                    "dialog_title": "Import Editable 3D Fixture",
+                    "path": bench_glb_path,
+                    "settle_ms": 620,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_dialog_type",
+                duration=1.3,
+                payload={
+                    "dialog_title": "Import Editable 3D Fixture",
+                    "widget_attr": "label_entry",
+                    "text": "White Oak Entry Bench",
+                    "ms_per_char": 50,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_dialog_select_combo",
+                duration=0.9,
+                payload={
+                    "dialog_title": "Import Editable 3D Fixture",
+                    "widget_attr": "cat_combo",
+                    "selection": "living_furniture",
+                    "hold_open_ms": 500,
+                },
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.5, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.8,
+                payload={
+                    "target": "dialog_widget:Import Editable 3D Fixture|import_btn",
+                    "move_duration": 0.34,
+                },
+            ),
+            # Place the imported White Oak Entry Bench in an open spot inside Living Room
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_canvas",
+                duration=0.9,
+                payload={"point": (64.0, 326.0), "move_duration": 0.50},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.5,
+                payload={"target": "tool:select", "move_duration": 0.28},
+            ),
+        ]
+    )
+
+    # ── Phase 6: 3D Reveal — Furnished Interior Cutaway Pan ────────────────
+    p6 = "3D Reveal: Furnished Interior Cutaway"
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:3d", "move_duration": 0.38},
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.2,
+                    "keep_view_mode": True,
+                    # Interior cutaway -> roofs AND ceilings OFF
+                    "hide_roofs_and_ceilings": True,
+                    # High dollhouse angle framing Kitchen, Island, Dining & Living cleanly
+                    "initial_orbit_dx": -135.0,
+                    "initial_orbit_dy": 78.0,
+                    "initial_zoom_delta": 1.0,
+                    "initial_pan_dx": 85.0,
+                    "initial_pan_dy": -45.0,
+                },
+            ),
+            # Sweep 1: Furnished Kitchen (island, cabinets, fridge, sink, pendants, dining)
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="orbit_3d",
+                duration=8.5,
+                payload={
+                    "orbit_dx": 80.0,
+                    "orbit_dy": 4.0,
+                    "pan_dx": -30.0,
+                    "pan_dy": 15.0,
+                    "zoom_delta": 0.25,
+                    "sun_start": 14.2,
+                    "sun_end": 14.8,
+                },
+            ),
+            # Sweep 2: Living Room (herringbone floor, sofa, ceiling fan, mini-split, .glb bench)
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="orbit_3d",
+                duration=8.5,
+                payload={
+                    "orbit_dx": 90.0,
+                    "orbit_dy": -6.0,
+                    "pan_dx": -65.0,
+                    "pan_dy": 35.0,
+                    "zoom_delta": -0.15,
+                    "sun_start": 14.8,
+                    "sun_end": 15.4,
+                },
+            ),
+            # Sweep 3: Pull out revealing Half Bath, Full Bath, Kitchen & Living together
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="orbit_3d",
+                duration=7.5,
+                payload={
+                    "orbit_dx": 75.0,
+                    "orbit_dy": 6.0,
+                    "pan_dx": 20.0,
+                    "pan_dy": -10.0,
+                    "zoom_delta": -0.55,
+                    "sun_start": 15.4,
+                    "sun_end": 15.9,
+                },
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=2.0, payload={}),
+        ]
+    )
+
+    return _choreography_from_steps(snapshot, steps, target_total_sec=None)
+
+
 def _register_builtin_scenarios() -> None:
     register_scenario(
         DemoScenario(
@@ -3265,6 +4267,23 @@ def _register_builtin_scenarios() -> None:
             requires_pro=False,
             default_target_sec=300.0,
             builder=scenario_ep2_multistory_framing,
+        )
+    )
+    register_scenario(
+        DemoScenario(
+            scenario_id="scenario_ep3_interiors_assets",
+            title="Ep 3: Interiors, Kitchens & the 3D Asset Library",
+            category="core_tutorial",
+            description=(
+                "EstiSketch core tutorial: bathroom remodel before/after hook, "
+                "kitchen layouts & cabinet runs, 3D asset library search/placement, "
+                "electrical & HVAC MEP symbols, floor patterns, custom PBR material "
+                "& .glb 3D asset import, and furnished 3D interior cutaway pan."
+            ),
+            plan_rel_path="examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk",
+            requires_pro=False,
+            default_target_sec=300.0,
+            builder=scenario_ep3_interiors_assets,
         )
     )
     register_scenario(

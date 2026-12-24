@@ -213,3 +213,43 @@ def test_ep2_multistory_framing_registered_and_valid() -> None:
     # Interior cutaway 3D views hide roofs AND ceilings
     for int_idx in (1, 2):
         assert enter_3d_steps[int_idx].payload.get("hide_roofs_and_ceilings") is True
+
+
+def test_ep3_interiors_assets_registered_and_valid() -> None:
+    """Episode 3 core tutorial is registered, non-Pro, and covers required beats."""
+    from pathlib import Path
+    from estisketch_demo_studio.scenarios import scenario_ep3_interiors_assets
+
+    sc = get_scenario("scenario_ep3_interiors_assets")
+    assert sc.requires_pro is False
+    assert sc.category == "core_tutorial"
+
+    ep3_plan = ESTISKETCH_ROOT / sc.plan_rel_path
+    if not ep3_plan.is_file():
+        pytest.skip("Ep 3 demo plan missing")
+
+    snap = replay.load_demo_snapshot(ep3_plan)
+    choreo = scenario_ep3_interiors_assets(snap)
+    errors = validate_scenario_steps(choreo)
+    assert errors == []
+
+    phases = {s.phase for s in choreo.steps}
+    assert len(phases) == 6
+
+    load_steps = [s for s in choreo.steps if s.kind == "load_plan"]
+    plans = {str(s.payload.get("plan_rel_path", "")) for s in load_steps}
+    assert "examples/bathroom_remodel/Existing Bathroom.esk" in plans
+    assert "examples/bathroom_remodel/Remodel Bathroom.esk" in plans
+    assert "examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk" in plans
+
+    loaded_files = [str(s.payload.get("path", "")) for s in choreo.steps if s.kind == "ui_load_dialog_file"]
+    assert any(p.endswith("custom_white_oak_plank.png") and Path(p).is_file() for p in loaded_files)
+    assert any(p.endswith("custom_bench_prop.glb") and Path(p).is_file() for p in loaded_files)
+
+    enter_3d_steps = [s for s in choreo.steps if s.kind == "enter_3d"]
+    assert len(enter_3d_steps) == 3
+    # Roofless bathroom hook hides ceilings; furnished house interior hides roofs & ceilings
+    assert enter_3d_steps[0].payload.get("hide_ceilings") is True
+    assert enter_3d_steps[1].payload.get("hide_ceilings") is True
+    assert enter_3d_steps[2].payload.get("hide_roofs_and_ceilings") is True
+

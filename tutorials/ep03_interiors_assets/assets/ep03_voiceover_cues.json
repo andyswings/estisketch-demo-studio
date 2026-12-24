@@ -1,0 +1,90 @@
+[
+  {
+    "index": 0,
+    "start_sec": 0.8,
+    "end_sec": 12.18,
+    "duration_sec": 11.38,
+    "engine": "edge-tts",
+    "text": "Welcome back to EstiSketch! In Episode 3, we're designing interiors\u2014parametric kitchens, the 3D Asset Library, electrical and HVAC plans, and custom textures and 3D imports."
+  },
+  {
+    "index": 1,
+    "start_sec": 12.8,
+    "end_sec": 21.01,
+    "duration_sec": 8.21,
+    "engine": "edge-tts",
+    "text": "Here's a quick bathroom remodel before and after, comparing the existing layout against the updated design in both 2D and live 3D."
+  },
+  {
+    "index": 2,
+    "start_sec": 24.83,
+    "end_sec": 35.89,
+    "duration_sec": 11.06,
+    "engine": "edge-tts",
+    "text": "Start with the Kitchen and Bath Layout Generator. Choose Island Kitchen, quartz counters, and upper cabinets, click once along the north wall, then use Cabinet Run to pack a matching row down the west wall."
+  },
+  {
+    "index": 3,
+    "start_sec": 44.52,
+    "end_sec": 54.26,
+    "duration_sec": 9.74,
+    "engine": "edge-tts",
+    "text": "Next, open the 3D Asset Library to browse appliances, plumbing, furniture, lighting, decor, and outdoor items\u2014each with crisp 3D thumbnails."
+  },
+  {
+    "index": 4,
+    "start_sec": 56.12,
+    "end_sec": 65.96,
+    "duration_sec": 9.84,
+    "engine": "edge-tts",
+    "text": "Type in the search box to filter fast: drop in a French-door fridge, a farmhouse apron sink under the window, a living room sofa, and two pendant lights centered over the island."
+  },
+  {
+    "index": 5,
+    "start_sec": 74.33,
+    "end_sec": 85.75,
+    "duration_sec": 11.42,
+    "engine": "edge-tts",
+    "text": "Coordinate MEP right on the same plan: add outlets, GFCIs, switches, a main panel, and a ceiling fan\u2014then switch to HVAC for supply vents, a return grill, and a wall-mounted mini-split."
+  },
+  {
+    "index": 6,
+    "start_sec": 89.12,
+    "end_sec": 95.72,
+    "duration_sec": 6.6,
+    "engine": "edge-tts",
+    "text": "In Properties, swap room floor patterns live\u2014herringbone wood in the living room and staggered offset tile in the kitchen."
+  },
+  {
+    "index": 7,
+    "start_sec": 97.73,
+    "end_sec": 104.64,
+    "duration_sec": 6.91,
+    "engine": "edge-tts",
+    "text": "Click Import Material to load a seamless white oak plank texture, pick Fine Furniture Wood, and save it right to your library."
+  },
+  {
+    "index": 8,
+    "start_sec": 108.12,
+    "end_sec": 117.41,
+    "duration_sec": 9.29,
+    "engine": "edge-tts",
+    "text": "Then use Import OBJ or 3D to load a custom GLB bench\u2014EstiSketch generates its 2D plan symbol automatically so you can place it straight into the room."
+  },
+  {
+    "index": 9,
+    "start_sec": 120.85,
+    "end_sec": 133.57,
+    "duration_sec": 12.72,
+    "engine": "edge-tts",
+    "text": "Finally, flip into 3D with roofs and ceilings hidden for a full interior cutaway. Every cabinet, pendant, appliance, sofa, custom bench, and bathroom fixture comes together in real time\u2014ready for client walkthroughs."
+  },
+  {
+    "index": 10,
+    "start_sec": 148.59,
+    "end_sec": 157.45,
+    "duration_sec": 8.86,
+    "engine": "edge-tts",
+    "text": "Thanks for watching! Next in Episode 4: blueprint tracing, live 3D lighting, and photorealistic raytracing. Subscribe so you don't miss it."
+  }
+]
