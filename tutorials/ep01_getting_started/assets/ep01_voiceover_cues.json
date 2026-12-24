@@ -9,88 +9,88 @@
   },
   {
     "index": 1,
-    "start_sec": 16.07,
-    "end_sec": 25.29,
+    "start_sec": 16.3,
+    "end_sec": 25.52,
     "duration_sec": 9.22,
     "engine": "edge-tts",
     "text": "When you open EstiSketch, you can launch the Welcome Panel right from the menu. It gives you quick access to recent projects and bundled sample homes you can explore anytime."
   },
   {
     "index": 2,
-    "start_sec": 27.27,
-    "end_sec": 43.21,
+    "start_sec": 27.5,
+    "end_sec": 43.44,
     "duration_sec": 15.94,
     "engine": "edge-tts",
     "text": "Let's start with a blank plan and check our units. In Settings, you can switch cleanly between metric meters, centimeters, millimeters, or imperial feet and inches. We'll leave it on Imperial for this build, and notice there's also a quick units switcher right down on the bottom status bar."
   },
   {
     "index": 3,
-    "start_sec": 54.2,
-    "end_sec": 72.56,
+    "start_sec": 58.04,
+    "end_sec": 76.4,
     "duration_sec": 18.36,
     "engine": "edge-tts",
     "text": "Now let's grab the Draw Walls tool. Click your starting corner, move in the direction you want, and enter an exact length right into the dialog. Here we'll lay out a clean thirty-two by twenty-four foot perimeter\u2014thirty-two across the north, twenty-four down the east, back thirty-two along the south, and twenty-four right back up to close the loop."
   },
   {
     "index": 4,
-    "start_sec": 77.33,
-    "end_sec": 86.52,
+    "start_sec": 82.37,
+    "end_sec": 91.56,
     "duration_sec": 9.19,
     "engine": "edge-tts",
     "text": "Let's speed up slightly while we add the interior partition walls, snapping right to our exterior framing\u2014and leaving one tiny gap so we can fix it automatically in a moment."
   },
   {
     "index": 5,
-    "start_sec": 87.81,
-    "end_sec": 105.91,
+    "start_sec": 93.37,
+    "end_sec": 111.47,
     "duration_sec": 18.1,
     "engine": "edge-tts",
     "text": "With our walls enclosed, switch to Draw Rooms and double-click inside each space. EstiSketch detects the boundary automatically, calculates the square footage, and drops in room tags. Then we can give each room a clean name\u2014Kitchen, Living Room, Bedroom, Bath, and Office\u2014straight from the Properties panel."
   },
   {
     "index": 6,
-    "start_sec": 118.16,
-    "end_sec": 130.35,
-    "duration_sec": 12.19,
+    "start_sec": 125.38,
+    "end_sec": 137.68,
+    "duration_sec": 12.3,
     "engine": "edge-tts",
     "text": "Next, let's place our doors and windows. Start with the Add Doors tool and click the south wall for our front entry. With the door selected, open the preset width dropdown to pick a standard thirty-six inch exterior door."
   },
   {
     "index": 7,
-    "start_sec": 130.72,
-    "end_sec": 136.96,
+    "start_sec": 138.05,
+    "end_sec": 144.29,
     "duration_sec": 6.24,
     "engine": "edge-tts",
     "text": "We'll bump the speed up briefly while dropping in the remaining interior doors and exterior windows around the perimeter."
   },
   {
     "index": 8,
-    "start_sec": 141.29,
-    "end_sec": 160.03,
+    "start_sec": 148.75,
+    "end_sec": 167.49,
     "duration_sec": 18.74,
     "engine": "edge-tts",
     "text": "You can dial in any window width using the same preset dropdown. Now let's run two essential tools from the Tools menu. First, Clean Up and Heal Walls finds that tiny near-miss gap we left at the bath partition and heals it in a single click. Second, Check Architectural Layout scans the plan for clearances and common layout issues."
   },
   {
     "index": 9,
-    "start_sec": 167.05,
-    "end_sec": 185.03,
+    "start_sec": 174.82,
+    "end_sec": 192.8,
     "duration_sec": 17.98,
     "engine": "edge-tts",
     "text": "To make the drawing ready to share, open the Annotation flyout on the toolbar. A continuous Dimension Chain lays out the exterior wall runs in seconds, and individual dimension lines measure interior rooms. You can also drop in a text note for the plan title and attach a leader callout pointing directly to our three-foot entry door."
   },
   {
     "index": 10,
-    "start_sec": 202.78,
-    "end_sec": 216.2,
+    "start_sec": 210.64,
+    "end_sec": 224.06,
     "duration_sec": 13.42,
     "engine": "edge-tts",
     "text": "Let's take a quick pan across our finished, dimensioned 2D floor plan\u2014clean rooms, preset openings, healed walls, and crisp callouts. And with one click on 3D, the entire plan we just drafted comes to life in real time."
   },
   {
     "index": 11,
-    "start_sec": 223.91,
-    "end_sec": 232.53,
+    "start_sec": 231.78,
+    "end_sec": 240.4,
     "duration_sec": 8.62,
     "engine": "edge-tts",
     "text": "Thanks for watching! In Episode 2, we'll tackle multi-story homes, stairs, roofs, and framing. Subscribe so you don't miss it."

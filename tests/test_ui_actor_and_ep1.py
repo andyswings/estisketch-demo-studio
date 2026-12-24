@@ -135,8 +135,10 @@ def test_ep1_core_tutorial_registered_and_valid() -> None:
     assert room_labels == {"Kitchen", "Living Room", "Bedroom", "Bath", "Office"}
 
     enter_3d_steps = [s for s in choreo.steps if s.kind == "enter_3d"]
-    assert enter_3d_steps
-    assert all(s.payload.get("hide_ceilings") is True for s in enter_3d_steps)
+    assert len(enter_3d_steps) == 2
+    assert enter_3d_steps[0].payload.get("hide_ceilings") is False
+    assert float(enter_3d_steps[0].payload.get("initial_orbit_dy", 0.0)) < 0.0
+    assert enter_3d_steps[1].payload.get("hide_ceilings") is True
 
 
 def test_auto_record_cli_parser_and_list_scenarios(capsys: pytest.CaptureFixture[str]) -> None:

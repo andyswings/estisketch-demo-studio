@@ -3934,8 +3934,19 @@ class DemoReplayController:
             if self._orbit_applied.get("configured", 0.0) < 0.5:
                 self.viewport_3d.sync_from_canvas()
                 self.viewport_3d.demo_reset_camera_preset("iso")
+                init_deltas = {
+                    key: float(payload[f"initial_{key}"])
+                    for key in ("orbit_dx", "orbit_dy", "pan_dx", "pan_dy", "zoom_delta")
+                    if f"initial_{key}" in payload
+                }
+                if init_deltas:
+                    self.viewport_3d.demo_step_camera(**init_deltas)
                 self.viewport_3d.demo_set_render_style("textured")
-                hide_ceilings = bool(payload.get("hide_ceilings", False))
+                has_visible_roof = any(
+                    getattr(r, "visible", True)
+                    for r in (getattr(self.canvas, "roofs", None) or [])
+                )
+                hide_ceilings = bool(payload.get("hide_ceilings", False)) and not has_visible_roof
                 self.viewport_3d.demo_set_auto_hide_roofs(hide_ceilings)
                 if hide_ceilings:
                     level_ids = getattr(self.viewport_3d, "_level_ids", None) or []

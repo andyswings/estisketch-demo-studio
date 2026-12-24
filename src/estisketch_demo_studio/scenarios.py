@@ -2266,7 +2266,19 @@ def scenario_ep1_getting_started_2d(
             DemoStep(act=1, phase=p1, kind="load_plan", duration=0.8, payload={"fit": True, "show_properties": False}),
             DemoStep(act=1, phase=p1, kind="pause", duration=3.5, payload={}),
             DemoStep(act=1, phase=p1, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.44}),
-            DemoStep(act=1, phase=p1, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.0, "keep_view_mode": True, "hide_ceilings": True}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="enter_3d",
+                duration=0.9,
+                payload={
+                    "time_of_day": 14.0,
+                    "keep_view_mode": True,
+                    "hide_ceilings": False,
+                    "initial_orbit_dy": -60.0,
+                    "initial_zoom_delta": 0.8,
+                },
+            ),
             DemoStep(
                 act=1,
                 phase=p1,
@@ -2274,8 +2286,8 @@ def scenario_ep1_getting_started_2d(
                 duration=6.5,
                 payload={
                     "orbit_dx": 210.0,
-                    "orbit_dy": 28.0,
-                    "zoom_delta": 0.4,
+                    "orbit_dy": -4.0,
+                    "zoom_delta": 0.5,
                     "sun_start": 14.0,
                     "sun_end": 15.5,
                 },
