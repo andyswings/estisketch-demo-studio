@@ -2178,6 +2178,11 @@ class DemoReplayController:
         self._pro_action_idx: int = 0
         self._camera_anim: dict[str, float] = {}
         self._target_window_hint: tuple[float, float] | None = None
+        self._ui_actor: Any = None
+        self._ui_actor_active: bool = False
+        self._ui_step_done: bool = True
+        self._ui_step_timeout_sec: float = 12.0
+        self._run_start_wall: float = 0.0
 
     @property
     def speed(self) -> float:
@@ -2354,7 +2359,8 @@ class DemoReplayController:
         try:
             self._prepare_workspace()
             self._attach_key_controller()
-            self._last_wall_clock = time.monotonic()
+            self._run_start_wall = time.monotonic()
+            self._last_wall_clock = self._run_start_wall
             self._demo_elapsed = 0.0
             self._wall_elapsed = 0.0
             self._step_index = -1
@@ -2615,8 +2621,18 @@ class DemoReplayController:
         self.app._update_window_title()
 
         if self._scenario_id is not None:
+            from .ui_actor import UIActor
+
+            is_core_ui = any(
+                st.kind.startswith("ui_") or st.kind == "reset_blank_plan"
+                for st in self.choreography.steps
+            )
+            if is_core_ui and getattr(self.app, "window", None) is not None:
+                self._ui_actor = UIActor(self.app)
+                self._ui_actor_active = True
+                setattr(self.app, "_demo_ui_actor", self._ui_actor)
             self.canvas._demo_overlay_draw = self._draw_canvas_overlay
-            self._cursor_visible = True
+            self._cursor_visible = not self._ui_actor_active
             self.canvas.queue_draw()
             return
 
@@ -2730,6 +2746,18 @@ class DemoReplayController:
 
         if hasattr(self.canvas, "_demo_overlay_draw"):
             self.canvas._demo_overlay_draw = None
+        if self._ui_actor is not None:
+            try:
+                self._ui_actor.dispose()
+            except Exception:
+                pass
+            self._ui_actor = None
+        self._ui_actor_active = False
+        if getattr(self.app, "_demo_ui_actor", None) is not None:
+            try:
+                delattr(self.app, "_demo_ui_actor")
+            except Exception:
+                pass
         self._cursor_visible = False
         if hasattr(self.canvas, "queue_draw"):
             self.canvas.queue_draw()
@@ -3196,18 +3224,19 @@ class DemoReplayController:
 
     def _draw_canvas_overlay(self, cr: Any, _width: int, _height: int) -> None:
         """Render clean virtual pointer, click pulse, and snap badge in device space."""
-        draw_cursor = self._cursor_visible and self.config.show_virtual_cursor
+        draw_arrow = self._cursor_visible and self.config.show_virtual_cursor and not self._ui_actor_active
+        draw_snap_only = self._ui_actor_active and self.config.show_snap_badges
         draw_pill = self.config.show_canvas_status_pill and (
             self._paused or abs(self._speed - 1.0) > 1e-3
         )
-        if not draw_cursor and not draw_pill:
+        if not draw_arrow and not draw_snap_only and not draw_pill:
             return
 
         cr.new_path()
-        if draw_cursor:
+        if draw_arrow or draw_snap_only:
             cx, cy = self._model_to_device(self._cursor_model)
 
-            if self._click_pulse_age < 0.28:
+            if draw_arrow and self._click_pulse_age < 0.28:
                 u = self._click_pulse_age / 0.28
                 radius = 5.0 + 19.0 * u
                 alpha = 0.75 * (1.0 - u)
@@ -3260,35 +3289,41 @@ class DemoReplayController:
                 cr.show_text(badge)
                 cr.restore()
 
-            arrow = [
-                (0.0, 0.0),
-                (0.0, 17.0),
-                (4.2, 13.4),
-                (7.2, 20.0),
-                (9.6, 18.8),
-                (6.6, 12.2),
-                (11.8, 12.2),
-            ]
-            cr.save()
-            cr.new_path()
-            cr.translate(cx, cy)
-            cr.move_to(arrow[0][0] + 1.2, arrow[0][1] + 1.5)
-            for ax, ay in arrow[1:]:
-                cr.line_to(ax + 1.2, ay + 1.5)
-            cr.close_path()
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
-            cr.fill()
+            if not draw_arrow:
+                if not draw_pill:
+                    return
+                arrow = []
+            else:
+                arrow = [
+                    (0.0, 0.0),
+                    (0.0, 17.0),
+                    (4.2, 13.4),
+                    (7.2, 20.0),
+                    (9.6, 18.8),
+                    (6.6, 12.2),
+                    (11.8, 12.2),
+                ]
+            if arrow:
+                cr.save()
+                cr.new_path()
+                cr.translate(cx, cy)
+                cr.move_to(arrow[0][0] + 1.2, arrow[0][1] + 1.5)
+                for ax, ay in arrow[1:]:
+                    cr.line_to(ax + 1.2, ay + 1.5)
+                cr.close_path()
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
+                cr.fill()
 
-            cr.move_to(arrow[0][0], arrow[0][1])
-            for ax, ay in arrow[1:]:
-                cr.line_to(ax, ay)
-            cr.close_path()
-            cr.set_source_rgb(1.0, 1.0, 1.0)
-            cr.fill_preserve()
-            cr.set_source_rgb(0.12, 0.14, 0.18)
-            cr.set_line_width(1.6)
-            cr.stroke()
-            cr.restore()
+                cr.move_to(arrow[0][0], arrow[0][1])
+                for ax, ay in arrow[1:]:
+                    cr.line_to(ax, ay)
+                cr.close_path()
+                cr.set_source_rgb(1.0, 1.0, 1.0)
+                cr.fill_preserve()
+                cr.set_source_rgb(0.12, 0.14, 0.18)
+                cr.set_line_width(1.6)
+                cr.stroke()
+                cr.restore()
 
         if draw_pill:
             status_parts: list[str] = []
@@ -3323,7 +3358,10 @@ class DemoReplayController:
             return True
 
         dt = raw_dt * self._speed
-        self._wall_elapsed += raw_dt
+        if self._ui_actor_active and self._run_start_wall > 0.0:
+            self._wall_elapsed = max(self._wall_elapsed, now - self._run_start_wall)
+        else:
+            self._wall_elapsed += raw_dt
         self._demo_elapsed += dt
         self._click_pulse_age += raw_dt
 
@@ -3726,11 +3764,15 @@ class DemoReplayController:
                 )
         elif kind == "enter_3d":
             self._cursor_visible = False
+            if self._ui_actor is not None:
+                self._ui_actor.state.cursor_visible = False
             self.canvas.queue_draw()
             if not payload.get("keep_view_mode", False):
                 self._apply_view_mode("3d")
             self.viewport_3d.mark_dirty()
             self._orbit_applied["configured"] = 0.0
+        elif kind == "reset_blank_plan" or kind.startswith("ui_"):
+            self._begin_ui_step(step)
         elif kind == "toggle_roofs_3d":
             if "dollhouse_level_id" in payload:
                 self.viewport_3d.demo_set_dollhouse_level(payload["dollhouse_level_id"])
@@ -3767,6 +3809,9 @@ class DemoReplayController:
         kind = step.kind
         payload = step.payload
         eu = ease_in_out(u)
+
+        if kind == "reset_blank_plan" or kind.startswith("ui_"):
+            return self._ui_step_done or (self._step_elapsed >= self._ui_step_timeout_sec)
 
         if kind == "camera_zoom_to" and self._camera_anim:
             sz = self._camera_anim["start_zoom"]
@@ -4213,6 +4258,545 @@ class DemoReplayController:
             self.canvas.emit("selection-changed", [])
             self.canvas.emit("content-changed")
             self.canvas.queue_draw()
+
+    # ------------------------------------------------------------------
+    # Human-like UIActor step execution (core tutorials)
+    # ------------------------------------------------------------------
+
+    def _finish_ui_step(self) -> None:
+        self._ui_step_done = True
+
+    def _fit_canvas_bounds(self, bounds: tuple[float, float, float, float]) -> None:
+        cfg = self.canvas.config
+        alloc_w = float(self.canvas.get_width() or getattr(cfg, "WINDOW_WIDTH", 1200))
+        alloc_h = float(self.canvas.get_height() or getattr(cfg, "WINDOW_HEIGHT", 800))
+        ppi = float(getattr(cfg, "PIXELS_PER_INCH", 2.0))
+        zoom, ox, oy = compute_canvas_fit(bounds, alloc_w, alloc_h, ppi)
+        self.canvas.zoom = zoom
+        self.canvas.offset_x = ox
+        self.canvas.offset_y = oy
+        if hasattr(self.canvas, "queue_draw"):
+            self.canvas.queue_draw()
+
+    def _resolve_active_dialog(self, title_hint: str = "") -> Any | None:
+        actor = self._ui_actor
+        if actor is None:
+            return None
+        dialogs = actor.find_transient_dialogs()
+        if not dialogs:
+            return None
+        needle = str(title_hint or "").strip().lower()
+        if needle:
+            for dlg in reversed(dialogs):
+                try:
+                    title = str(dlg.get_title() or "").lower()
+                    if needle in title:
+                        return dlg
+                except Exception:
+                    continue
+        return dialogs[-1]
+
+    def _resolve_ui_widget(self, target: str) -> Any | None:
+        from .pro_helpers import iter_widget_tree
+        from .ui_actor import _extract_widget_label
+
+        spec = str(target or "").strip()
+        if not spec:
+            return None
+
+        prefix, _, name = spec.partition(":")
+        if prefix == "tool":
+            return (getattr(self.app, "tool_buttons", None) or {}).get(name)
+        if prefix == "view":
+            return (getattr(self.app, "_view_mode_buttons", None) or {}).get(name.lower())
+        if prefix == "extra":
+            # settings / help live in toolbar extra_buttons or main window tree
+            extra = getattr(self.app, "extra_buttons", None) or {}
+            if name in extra:
+                return extra[name]
+            win = getattr(self.app, "window", None)
+            if win is not None:
+                needle = name.lower()
+                for w in iter_widget_tree(win):
+                    tip = ""
+                    try:
+                        tip = str(w.get_tooltip_text() or "").lower()
+                    except Exception:
+                        pass
+                    if needle in tip and type(w).__name__ in ("Button", "ToggleButton"):
+                        return w
+            return None
+        if prefix == "flyout":
+            ts = getattr(self.app, "toolset_info", None) or {}
+            fg = (ts.get("flyout_groups") or {}).get(name) or {}
+            return fg.get("menu_button")
+        if prefix == "header":
+            hm = getattr(self.app, "header_menus", None)
+            if hm is None:
+                return None
+            return {
+                "file": hm.file_button,
+                "tools": hm.tools_button,
+                "app": hm.app_button,
+            }.get(name.lower())
+        if prefix == "status":
+            if name == "units":
+                return getattr(self.app, "units_dropdown", None)
+            return None
+        if prefix == "welcome":
+            wp = getattr(self.app, "_welcome_panel", None) or self._resolve_active_dialog("welcome")
+            if wp is None:
+                return None
+            if name == "new_blank":
+                direct = getattr(wp, "_new_plan_btn", None)
+                if direct is not None:
+                    return direct
+                for w in iter_widget_tree(wp):
+                    if type(w).__name__ == "Button" and "new blank" in _extract_widget_label(w).lower():
+                        return w
+            elif name == "close":
+                direct = getattr(wp, "_close_btn", None)
+                if direct is not None:
+                    return direct
+                for w in iter_widget_tree(wp):
+                    if type(w).__name__ == "Button" and _extract_widget_label(w).lower() == "close":
+                        return w
+            elif name.startswith("sample_"):
+                idx = int(name.split("_", 1)[1] or "0")
+                samples = [
+                    w for w in iter_widget_tree(wp)
+                    if type(w).__name__ == "Button"
+                    and hasattr(w, "has_css_class")
+                    and w.has_css_class("welcome-template-btn")
+                ]
+                if 0 <= idx < len(samples):
+                    return samples[idx]
+            return None
+        if prefix == "dialog_btn":
+            if "|" in name:
+                title_hint, btn_label = name.split("|", 1)
+                dlg = self._resolve_active_dialog(title_hint.strip())
+                needle = btn_label.strip().lower()
+            else:
+                dlg = self._resolve_active_dialog()
+                needle = name.strip().lower()
+            if dlg is None:
+                return None
+            buttons = [w for w in iter_widget_tree(dlg) if type(w).__name__ in ("Button", "ToggleButton")]
+            for exact in (True, False):
+                for b in buttons:
+                    lbl = _extract_widget_label(b).strip().lower()
+                    if lbl and ((exact and lbl == needle) or (not exact and needle in lbl)):
+                        return b
+            return None
+        return None
+
+    def _resolve_ui_dropdown(self, target: str) -> Any | None:
+        from .pro_helpers import iter_widget_tree
+
+        spec = str(target or "").strip()
+        prefix, _, name = spec.partition(":")
+        if prefix == "settings":
+            dlg = self._resolve_active_dialog("settings")
+            if dlg is None:
+                return None
+            if name.upper() == "UNITS":
+                for w in iter_widget_tree(dlg):
+                    if type(w).__name__ == "ComboBoxText":
+                        try:
+                            cur_id = w.get_active_id()
+                            if cur_id in ("feet_inches", "meters", "centimeters", "millimeters"):
+                                return w
+                        except Exception:
+                            pass
+            return None
+        dock = getattr(self.app, "properties_dock", None)
+        if prefix == "door" and dock is not None:
+            page = getattr(dock, "door_page", None)
+            if page is not None:
+                return getattr(page, f"{name}_combo", None)
+        if prefix == "window" and dock is not None:
+            page = getattr(dock, "window_page", None)
+            if page is not None:
+                return getattr(page, f"{name}_combo", None)
+        if prefix == "status" and name == "units":
+            return getattr(self.app, "units_dropdown", None)
+        return None
+
+    def _find_opening_on_canvas(
+        self, kind: str, model_pt: tuple[float, float]
+    ) -> tuple[Any, Any, float] | None:
+        lst = list(getattr(self.canvas, "doors" if kind == "door" else "windows", []) or [])
+        if not lst:
+            return None
+        best = None
+        best_d = 1e9
+        for entry in lst:
+            wall, _obj, ratio = entry
+            if wall is None:
+                continue
+            pt = _opening_model_point(wall, float(ratio))
+            d = math.hypot(pt[0] - model_pt[0], pt[1] - model_pt[1])
+            if d < best_d:
+                best_d = d
+                best = entry
+        return best
+
+    def _begin_ui_step(self, step: DemoStep) -> None:
+        from .pro_helpers import iter_widget_tree
+
+        kind = step.kind
+        payload = step.payload or {}
+        actor = self._ui_actor
+        self._ui_step_done = False
+        self._ui_step_timeout_sec = max(6.0, float(step.duration) + 8.0)
+
+        if kind == "reset_blank_plan":
+            # Close any lingering transient dialogs before starting fresh
+            if actor is not None:
+                for dlg in actor.find_transient_dialogs():
+                    try:
+                        dlg.close()
+                    except Exception:
+                        pass
+            self._apply_view_mode("2d")
+            self.app.clear_canvas_and_reset()
+            self.app.current_filepath = None
+            self.app._project_display_name = "My First Floor Plan"
+            if hasattr(self.app, "_update_window_title"):
+                self.app._update_window_title()
+            if hasattr(self.canvas.config, "UNITS"):
+                self.canvas.config.UNITS = "feet_inches"
+            try:
+                from EstiSketch.measurement_utils import set_unit_system
+
+                set_unit_system("feet_inches")
+            except Exception:
+                pass
+            if hasattr(self.app, "_sync_units_dropdown"):
+                self.app._sync_units_dropdown()
+            self._set_properties_dock_visible(bool(payload.get("show_properties", True)))
+            bounds = payload.get("bounds")
+            if bounds and len(bounds) == 4:
+                self._fit_canvas_bounds(tuple(float(v) for v in bounds))
+            else:
+                self._fit_canvas_bounds((-64.0, -72.0, 448.0, 376.0))
+            if hasattr(self.app, "_refresh_sidebar_layers"):
+                self.app._refresh_sidebar_layers()
+            dock = getattr(self.app, "properties_dock", None)
+            if dock is not None and hasattr(dock, "refresh_tabs"):
+                dock.refresh_tabs([])
+            if hasattr(self.canvas, "emit"):
+                self.canvas.emit("selection-changed", [])
+                self.canvas.emit("content-changed")
+            if actor is not None:
+                actor.state.cursor_visible = True
+            self.canvas.queue_draw()
+            self._finish_ui_step()
+            return
+
+        if actor is None:
+            self._finish_ui_step()
+            return
+
+        if payload.get("cue_label"):
+            self._set_cue_label(str(payload["cue_label"]))
+
+        if kind == "ui_click_widget":
+            target = str(payload.get("target", ""))
+            widget = self._resolve_ui_widget(target)
+            if target.startswith("view:2d"):
+                actor.state.cursor_visible = True
+
+            # Capture owning dialog so we can verify clean closure for OK/Cancel/Close
+            owning_dlg = None
+            btn_name = ""
+            if target.startswith("dialog_btn:"):
+                raw = target.split(":", 1)[1]
+                if "|" in raw:
+                    thint, btn_name = raw.split("|", 1)
+                    owning_dlg = self._resolve_active_dialog(thint.strip())
+                else:
+                    btn_name = raw
+                    owning_dlg = self._resolve_active_dialog()
+            elif target.startswith("welcome:new_blank") or target.startswith("welcome:close"):
+                btn_name = "close"
+                owning_dlg = getattr(self.app, "_welcome_panel", None) or self._resolve_active_dialog("welcome")
+
+            def _after_click_widget() -> None:
+                low_btn = btn_name.strip().lower()
+                if owning_dlg is not None and low_btn in ("ok", "cancel", "close"):
+                    from gi.repository import GLib, Gtk
+
+                    def _ensure_closed() -> bool:
+                        try:
+                            if owning_dlg.get_visible():
+                                if isinstance(owning_dlg, Gtk.Dialog):
+                                    resp = (
+                                        Gtk.ResponseType.OK
+                                        if low_btn == "ok"
+                                        else Gtk.ResponseType.CANCEL
+                                    )
+                                    owning_dlg.response(resp)
+                                else:
+                                    owning_dlg.close()
+                        except Exception:
+                            pass
+                        self._finish_ui_step()
+                        return False
+
+                    GLib.timeout_add(90, _ensure_closed)
+                else:
+                    self._finish_ui_step()
+
+            actor.click_widget(
+                widget,
+                move_duration=float(payload.get("move_duration", 0.38)),
+                hold_ms=int(payload.get("hold_ms", 160)),
+                on_done=_after_click_widget,
+            )
+            return
+
+        if kind == "ui_open_menu":
+            menu_target = str(payload.get("menu", ""))
+            btn = self._resolve_ui_widget(menu_target)
+            item_label = str(payload.get("item", ""))
+            hold_ms = int(payload.get("hold_open_ms", 520))
+            actor.open_menu_and_select(
+                btn,
+                item_label,
+                hold_open_ms=hold_ms,
+                move_duration=float(payload.get("move_duration", 0.38)),
+                on_done=self._finish_ui_step,
+            )
+            return
+
+        if kind == "ui_select_dropdown":
+            dd_target = str(payload.get("target", ""))
+            dd = self._resolve_ui_dropdown(dd_target)
+            selection = str(payload.get("selection", ""))
+            hold_ms = int(payload.get("hold_open_ms", 500))
+            actor.select_dropdown_item(
+                dd,
+                selection,
+                hold_open_ms=hold_ms,
+                move_duration=float(payload.get("move_duration", 0.35)),
+                on_done=self._finish_ui_step,
+            )
+            return
+
+        if kind == "ui_hover_widget":
+            targets = payload.get("targets") or ([payload["target"]] if "target" in payload else [])
+            widgets = [w for t in targets if (w := self._resolve_ui_widget(str(t))) is not None]
+            actor.hover_widgets(
+                widgets,
+                dwell_ms=int(payload.get("dwell_ms", 650)),
+                move_duration=float(payload.get("move_duration", 0.36)),
+                on_done=self._finish_ui_step,
+            )
+            return
+
+        if kind == "ui_type_into_dialog":
+            title_hint = str(payload.get("dialog_title", "Enter Wall Length"))
+            text = str(payload.get("text", ""))
+            confirm_label = str(payload.get("button", "OK"))
+            ms_per_char = int(payload.get("ms_per_char", 58))
+            retries = {"n": 0}
+
+            def _try_type() -> bool:
+                dlg = self._resolve_active_dialog(title_hint)
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 15:
+                        return True
+                    self._finish_ui_step()
+                    return False
+
+                entry = getattr(dlg, "entry", None)
+                if entry is None:
+                    for w in iter_widget_tree(dlg):
+                        if type(w).__name__ == "Entry":
+                            entry = w
+                            break
+
+                def _after_type() -> None:
+                    btn = self._resolve_ui_widget(f"dialog_btn:{title_hint}|{confirm_label}")
+                    if btn is not None:
+                        def _after_confirm() -> None:
+                            from gi.repository import GLib, Gtk
+
+                            def _ensure_resp() -> bool:
+                                try:
+                                    if dlg.get_visible():
+                                        if isinstance(dlg, Gtk.Dialog):
+                                            resp = (
+                                                Gtk.ResponseType.OK
+                                                if confirm_label.strip().lower() == "ok"
+                                                else Gtk.ResponseType.CANCEL
+                                            )
+                                            dlg.response(resp)
+                                        else:
+                                            dlg.close()
+                                except Exception:
+                                    pass
+                                self._finish_ui_step()
+                                return False
+
+                            GLib.timeout_add(80, _ensure_resp)
+
+                        actor.click_widget(
+                            btn,
+                            move_duration=0.30,
+                            hold_ms=140,
+                            on_done=_after_confirm,
+                        )
+                    else:
+                        self._finish_ui_step()
+
+                actor.type_into_entry(
+                    entry,
+                    text,
+                    ms_per_char=ms_per_char,
+                    clear_first=True,
+                    activate=False,
+                    move_duration=0.28,
+                    on_done=_after_type,
+                )
+                return False
+
+            if _try_type():
+                from gi.repository import GLib
+
+                GLib.timeout_add(60, _try_type)
+            return
+
+        if kind == "ui_click_canvas":
+            pt = payload.get("point", (0.0, 0.0))
+            n_press = int(payload.get("n_press", 1))
+            move_dur = float(payload.get("move_duration", 0.40))
+            self._cursor_model = (float(pt[0]), float(pt[1]))
+            actor.click_canvas(
+                float(pt[0]),
+                float(pt[1]),
+                n_press=n_press,
+                move_duration=move_dur,
+                on_done=self._finish_ui_step,
+            )
+            return
+
+        if kind == "ui_drag_canvas":
+            sp = tuple(float(v) for v in payload.get("start", (0.0, 0.0)))
+            ep = tuple(float(v) for v in payload.get("end", (0.0, 0.0)))
+            actor.drag_canvas(
+                sp,
+                ep,
+                duration_sec=float(payload.get("duration_sec", max(0.5, step.duration * 0.85))),
+                mode=str(payload.get("mode", "pan")),
+                on_done=self._finish_ui_step,
+            )
+            return
+
+        if kind == "ui_trigger_wall_length":
+            dir_pt = payload.get("direction_point", (140.0, 0.0))
+            wx, wy = actor.model_to_window(float(dir_pt[0]), float(dir_pt[1]))
+
+            def _open_len_dlg() -> None:
+                self.canvas.auto_dimension_mode = False
+                if hasattr(self.canvas, "enter_wall_length"):
+                    self.canvas.enter_wall_length()
+                self._finish_ui_step()
+
+            actor.move_to_point(wx, wy, duration_sec=0.45, emit_canvas_motion=True, on_done=_open_len_dlg)
+            return
+
+        if kind == "ui_finish_wall_chain":
+            if hasattr(self.canvas, "finish_wall_chain"):
+                self.canvas.finish_wall_chain()
+            elif getattr(self.canvas, "drawing_wall", False):
+                if getattr(self.canvas, "walls", None):
+                    self.canvas.wall_sets.append(self.canvas.walls.copy())
+                self.canvas.walls = []
+                self.canvas.current_wall = None
+                self.canvas.drawing_wall = False
+                self.canvas.save_state()
+                self.canvas.emit("content-changed")
+                self.canvas.queue_draw()
+            self._finish_ui_step()
+            return
+
+        if kind == "ui_edit_selected_property":
+            obj_type = str(payload.get("object_type", "room"))
+            dock = getattr(self.app, "properties_dock", None)
+            self._set_properties_dock_visible(True)
+            item = None
+            if obj_type == "room":
+                rooms = list(getattr(self.canvas, "rooms", []) or [])
+                idx = int(payload.get("index", -1))
+                if rooms and (-len(rooms) <= idx < len(rooms)):
+                    item = {"type": "room", "object": rooms[idx]}
+            elif obj_type == "text":
+                texts = list(getattr(self.canvas, "texts", []) or [])
+                if texts:
+                    item = {"type": "text", "object": texts[-1]}
+            elif obj_type == "leader_callout":
+                leaders = list(getattr(self.canvas, "leader_callouts", []) or [])
+                if leaders:
+                    item = {"type": "leader_callout", "object": leaders[-1]}
+            elif obj_type in ("door", "window"):
+                pt = tuple(float(v) for v in payload.get("point", (0.0, 0.0)))
+                found = self._find_opening_on_canvas(obj_type, pt)
+                if found is not None:
+                    item = {"type": obj_type, "object": found}
+
+            if item is not None:
+                self._select_items_for_properties([item])
+
+            if dock is None or item is None:
+                self._finish_ui_step()
+                return
+
+            # Type text into the corresponding PropertiesDock entry/TextView
+            field_text = payload.get("text")
+            if field_text is not None:
+                entry = None
+                if obj_type == "room":
+                    entry = getattr(getattr(dock, "room_page", None), "name_entry", None)
+                elif obj_type == "text":
+                    entry = getattr(getattr(dock, "text_page", None), "content_entry", None)
+                elif obj_type == "leader_callout":
+                    entry = getattr(getattr(dock, "leader_page", None), "text_view", None)
+                if entry is not None:
+                    actor.type_into_entry(
+                        entry,
+                        str(field_text),
+                        ms_per_char=int(payload.get("ms_per_char", 55)),
+                        clear_first=True,
+                        activate=False,
+                        move_duration=0.35,
+                        on_done=self._finish_ui_step,
+                    )
+                    return
+
+            # Or select dropdown value (door/window presets from window_door_sizes.json)
+            dd_val = payload.get("dropdown_selection")
+            dd_field = str(payload.get("dropdown_field", "width"))
+            if dd_val is not None:
+                page = getattr(dock, f"{obj_type}_page", None)
+                combo = getattr(page, f"{dd_field}_combo", None) if page is not None else None
+                if combo is not None:
+                    actor.select_dropdown_item(
+                        combo,
+                        str(dd_val),
+                        hold_open_ms=int(payload.get("hold_open_ms", 520)),
+                        move_duration=0.35,
+                        on_done=self._finish_ui_step,
+                    )
+                    return
+
+            self._finish_ui_step()
+            return
+
+        self._finish_ui_step()
 
 
 def _copy_opening_properties(src: Any, dst: Any) -> None:

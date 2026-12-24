@@ -60,6 +60,7 @@ from .scenarios import (  # noqa: E402
     DemoScenario,
     get_scenario,
     list_pro_walkthrough_scenarios,
+    list_scenarios,
 )
 from .screen_recorder import (  # noqa: E402
     FORMAT_PRESETS,
@@ -228,6 +229,7 @@ class DemoStudioWindow(Gtk.Window):
 
         replay_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         replay_box.append(self._build_plan_section())
+        replay_box.append(self._build_core_tutorials_section())
         replay_box.append(self._build_pro_walkthroughs_section())
         replay_box.append(self._build_transport_section())
         replay_box.append(self._build_speed_timing_section())
@@ -275,6 +277,80 @@ class DemoStudioWindow(Gtk.Window):
         box.append(self._plan_info_label)
 
         return frame
+
+    def _build_core_tutorials_section(self) -> Gtk.Frame:
+        frame = Gtk.Frame(label="Core Tutorials")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        frame.set_child(box)
+
+        self._core_scenarios = list_scenarios(category="core_tutorial", pro_available=True)
+        labels = [sc.title for sc in self._core_scenarios] or ["No core tutorials"]
+        self._core_scenario_dropdown = Gtk.DropDown(model=Gtk.StringList.new(labels))
+        self._core_scenario_dropdown.set_hexpand(True)
+        self._core_scenario_dropdown.set_sensitive(bool(self._core_scenarios))
+        self._core_scenario_dropdown.connect(
+            "notify::selected", lambda _d, _p: self._refresh_core_scenario_info()
+        )
+        box.append(self._core_scenario_dropdown)
+
+        self._core_scenario_info_label = Gtk.Label(label="")
+        self._core_scenario_info_label.set_xalign(0.0)
+        self._core_scenario_info_label.set_wrap(True)
+        self._core_scenario_info_label.add_css_class("dim-label")
+        box.append(self._core_scenario_info_label)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_row.set_homogeneous(True)
+        load_btn = Gtk.Button(label="Load Tutorial")
+        load_btn.set_sensitive(bool(self._core_scenarios))
+        load_btn.connect("clicked", self._on_load_core_tutorial_clicked)
+        play_btn = Gtk.Button(label="Play Tutorial")
+        play_btn.add_css_class("suggested-action")
+        play_btn.set_sensitive(bool(self._core_scenarios))
+        play_btn.connect("clicked", self._on_play_core_tutorial_clicked)
+        btn_row.append(load_btn)
+        btn_row.append(play_btn)
+        box.append(btn_row)
+
+        self._refresh_core_scenario_info()
+        return frame
+
+    def _selected_core_scenario(self) -> DemoScenario | None:
+        idx = int(self._core_scenario_dropdown.get_selected())
+        if 0 <= idx < len(self._core_scenarios):
+            return self._core_scenarios[idx]
+        return None
+
+    def _refresh_core_scenario_info(self) -> None:
+        sc = self._selected_core_scenario()
+        self._core_scenario_info_label.set_text(sc.description if sc is not None else "")
+
+    def _activate_core_scenario(self, scenario: DemoScenario) -> bool:
+        try:
+            resolved = resolve_demo_plan_path(scenario.plan_rel_path)
+        except FileNotFoundError as exc:
+            self._reset_idle_ui(f"Missing plan: {exc}")
+            return False
+        self._active_scenario_id = scenario.scenario_id
+        self._set_selected_plan(resolved)
+        self._phase_label.set_text(f"Tutorial Ready: {scenario.title}")
+        self._refresh_idle_clock()
+        return True
+
+    def _on_load_core_tutorial_clicked(self, _btn: Gtk.Button) -> None:
+        sc = self._selected_core_scenario()
+        if sc is not None:
+            self._activate_core_scenario(sc)
+
+    def _on_play_core_tutorial_clicked(self, _btn: Gtk.Button) -> None:
+        sc = self._selected_core_scenario()
+        if sc is None or not self._activate_core_scenario(sc):
+            return
+        self._on_play_pause_clicked(self._play_pause_btn)
 
     def _build_pro_walkthroughs_section(self) -> Gtk.Frame:
         frame = Gtk.Frame(label="Pro Walkthroughs")

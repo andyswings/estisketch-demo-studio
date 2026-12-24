@@ -50,6 +50,18 @@ VALID_STEP_KINDS: frozenset[str] = frozenset(
         "pro_interact_dialog",
         "pro_close_dialog",
         "pro_export_file",
+        # Human-like UIActor core tutorial step kinds
+        "reset_blank_plan",
+        "ui_click_widget",
+        "ui_open_menu",
+        "ui_select_dropdown",
+        "ui_hover_widget",
+        "ui_type_into_dialog",
+        "ui_click_canvas",
+        "ui_drag_canvas",
+        "ui_trigger_wall_length",
+        "ui_finish_wall_chain",
+        "ui_edit_selected_property",
     }
 )
 
@@ -2233,7 +2245,375 @@ def build_ep04_clip2_dxf_excel(
     return _choreography_from_steps(snapshot, steps, target_total_sec=target)
 
 
+def scenario_ep1_getting_started_2d(
+    snapshot: DemoProjectSnapshot,
+    config: DemoReplayConfig | None = None,
+) -> DemoChoreography:
+    """Core Tutorial Ep 1: Getting Started — Your First Floor Plan in 2D.
+
+    Strictly covers open-source EstiSketch core (no EstiSketch Pro features)
+    using human-like ``UIActor`` interactions across menus, dialogs, dropdowns,
+    typing, snapping, cleanup, dimensions, annotations, and live 3D preview.
+    """
+    _ = config
+    plan_bounds = (-64.0, -76.0, 448.0, 384.0)
+    steps: list[DemoStep] = []
+
+    # ── Phase 1: Hook Clip — Load completed 2D plan, flip to 3D, smooth orbit (~16s) ──
+    p1 = "Hook: 2D Floor Plan to Live 3D Showcase"
+    steps.extend(
+        [
+            DemoStep(act=1, phase=p1, kind="load_plan", duration=0.8, payload={"fit": True, "show_properties": False}),
+            DemoStep(act=1, phase=p1, kind="pause", duration=3.5, payload={}),
+            DemoStep(act=1, phase=p1, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.44}),
+            DemoStep(act=1, phase=p1, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.0, "keep_view_mode": True}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="orbit_3d",
+                duration=6.5,
+                payload={
+                    "orbit_dx": 210.0,
+                    "orbit_dy": -16.0,
+                    "zoom_delta": 0.4,
+                    "sun_start": 14.0,
+                    "sun_end": 15.5,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="ui_click_widget", duration=0.8, payload={"target": "view:2d", "move_duration": 0.40}),
+            DemoStep(act=1, phase=p1, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 2: Welcome Panel & Units Setup (~42s) ──
+    p2 = "Welcome Panel & Building Units Setup"
+    steps.extend(
+        [
+            DemoStep(act=1, phase=p2, kind="reset_blank_plan", duration=0.6, payload={"bounds": plan_bounds, "show_properties": True}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_open_menu",
+                duration=2.0,
+                payload={"menu": "header:app", "item": "Welcome Panel", "hold_open_ms": 580},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.4, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_hover_widget",
+                duration=6.2,
+                payload={
+                    "targets": ["welcome:sample_0", "welcome:sample_1", "welcome:sample_2"],
+                    "dwell_ms": 1400,
+                    "move_duration": 0.46,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.8, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=1.0, payload={"target": "welcome:new_blank", "move_duration": 0.45}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.8, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=1.0, payload={"target": "extra:settings", "move_duration": 0.46}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_select_dropdown",
+                duration=2.2,
+                payload={"target": "settings:UNITS", "selection": "Metric (meters)", "hold_open_ms": 580},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=3.8, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_select_dropdown",
+                duration=2.2,
+                payload={"target": "settings:UNITS", "selection": "Imperial (feet & inches)", "hold_open_ms": 560},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.2, payload={}),
+            DemoStep(act=1, phase=p2, kind="ui_click_widget", duration=0.9, payload={"target": "dialog_btn:Settings|OK", "move_duration": 0.40}),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.4, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_hover_widget",
+                duration=2.8,
+                payload={"targets": ["status:units"], "dwell_ms": 1800, "move_duration": 0.50},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 3: Drawing Walls & Rooms (~92s) ──
+    p3 = "Drawing Exterior Walls, Partitions & Rooms"
+    steps.extend(
+        [
+            DemoStep(act=2, phase=p3, kind="reset_blank_plan", duration=0.5, payload={"bounds": plan_bounds, "show_properties": True}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.4, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.9, payload={"target": "tool:draw_walls", "move_duration": 0.44}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.2, payload={}),
+            # Start at top-left corner (0, 0) and drag direction right to trigger exact length input
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (0.0, 0.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_trigger_wall_length", duration=1.1, payload={"direction_point": (160.0, 0.0)}),
+            # North 32', East 24', South 32', West 24' (auto-prompted chain)
+            DemoStep(act=2, phase=p3, kind="ui_type_into_dialog", duration=2.0, payload={"dialog_title": "Enter Wall Length", "text": "32'", "button": "OK", "ms_per_char": 62}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.6, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_type_into_dialog", duration=2.0, payload={"dialog_title": "Enter Wall Length", "text": "24'", "button": "OK", "ms_per_char": 62}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.6, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_type_into_dialog", duration=2.0, payload={"dialog_title": "Enter Wall Length", "text": "32'", "button": "OK", "ms_per_char": 62}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.6, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_type_into_dialog", duration=2.0, payload={"dialog_title": "Enter Wall Length", "text": "24'", "button": "OK", "ms_per_char": 62}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.8, payload={}),
+            # Cancel 5th auto-prompt & close wall chain
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.9, payload={"target": "dialog_btn:Enter Wall Length|Cancel", "move_duration": 0.36}),
+            DemoStep(act=2, phase=p3, kind="ui_finish_wall_chain", duration=0.4, payload={}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=2.4, payload={}),
+            # Interior partition 1: center spine (192, 0) -> (192, 288)
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.1, payload={"point": (192.0, 0.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.3, payload={"point": (192.0, 288.0), "move_duration": 0.65}),
+            DemoStep(act=2, phase=p3, kind="ui_finish_wall_chain", duration=0.35, payload={}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.1, payload={}),
+            # Interior partition 2: left divider (0, 144) -> (192, 144)
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.1, payload={"point": (0.0, 144.0), "move_duration": 0.50}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.3, payload={"point": (192.0, 144.0), "move_duration": 0.62}),
+            DemoStep(act=2, phase=p3, kind="ui_finish_wall_chain", duration=0.35, payload={}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.1, payload={}),
+            # Interior partition 3: right divider (192, 168) -> (384, 168)
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.1, payload={"point": (192.0, 168.0), "move_duration": 0.45}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.3, payload={"point": (384.0, 168.0), "move_duration": 0.62}),
+            DemoStep(act=2, phase=p3, kind="ui_finish_wall_chain", duration=0.35, payload={}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.1, payload={}),
+            # Interior partition 4 with intentional ~1.2" near-miss gap for Wall Cleanup demo
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.1, payload={"point": (288.0, 168.0), "move_duration": 0.45}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.2, payload={"point": (288.0, 286.8), "move_duration": 0.58}),
+            DemoStep(act=2, phase=p3, kind="ui_finish_wall_chain", duration=0.35, payload={}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=2.2, payload={}),
+            # Switch to Draw Rooms & double-click inside each closed region
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.9, payload={"target": "tool:draw_rooms", "move_duration": 0.44}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.2, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (96.0, 72.0), "n_press": 2, "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.5, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (96.0, 216.0), "n_press": 2, "move_duration": 0.46}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.5, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (288.0, 84.0), "n_press": 2, "move_duration": 0.48}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.5, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_click_canvas", duration=1.0, payload={"point": (240.0, 228.0), "n_press": 2, "move_duration": 0.46}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.8, payload={}),
+            # Label each room via Properties Dock so labels & sq ft read clearly
+            DemoStep(act=2, phase=p3, kind="ui_click_widget", duration=0.8, payload={"target": "tool:pointer", "move_duration": 0.38}),
+            DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.9, payload={"object_type": "room", "index": 0, "text": "Kitchen", "ms_per_char": 58}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=2.2, payload={"object_type": "room", "index": 1, "text": "Living Room", "ms_per_char": 58}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.9, payload={"object_type": "room", "index": 2, "text": "Bedroom", "ms_per_char": 58}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=2, phase=p3, kind="ui_edit_selected_property", duration=1.7, payload={"object_type": "room", "index": 3, "text": "Bath", "ms_per_char": 58}),
+            DemoStep(act=2, phase=p3, kind="pause", duration=2.4, payload={}),
+        ]
+    )
+
+    # ── Phase 4: Doors, Windows, Wall Cleanup & Layout Checks (~78s) ──
+    p4 = "Doors, Windows, Wall Cleanup & Layout Checks"
+    steps.extend(
+        [
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.9, payload={"target": "tool:add_doors", "move_duration": 0.42}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.0, payload={}),
+            # Front exterior door on South wall
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (96.0, 288.0), "move_duration": 0.50}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            # Select door & open preset sizes dropdown (window_door_sizes.json)
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=2.4,
+                payload={"object_type": "door", "point": (96.0, 288.0), "dropdown_field": "width", "dropdown_selection": '36"', "hold_open_ms": 600},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.5, payload={}),
+            # Place 3 interior doors
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.8, payload={"target": "tool:add_doors", "move_duration": 0.38}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.1, payload={"point": (108.0, 144.0), "move_duration": 0.50}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.6, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.1, payload={"point": (192.0, 84.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.6, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.1, payload={"point": (192.0, 228.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=2.2,
+                payload={"object_type": "door", "point": (192.0, 228.0), "dropdown_field": "width", "dropdown_selection": '30"', "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            # Place 5 exterior windows
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.9, payload={"target": "tool:add_windows", "move_duration": 0.40}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (96.0, 0.0), "move_duration": 0.48}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.5, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (288.0, 0.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.5, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (384.0, 84.0), "move_duration": 0.46}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.5, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (384.0, 228.0), "move_duration": 0.44}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.5, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_canvas", duration=1.0, payload={"point": (0.0, 216.0), "move_duration": 0.54}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_edit_selected_property",
+                duration=2.3,
+                payload={"object_type": "window", "point": (288.0, 0.0), "dropdown_field": "width", "dropdown_selection": '48"', "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.4, payload={}),
+            # Tools -> Clean Up & Heal Walls...
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "header:tools", "item": "Clean Up & Heal Walls...", "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=4.2, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=1.0, payload={"target": "dialog_btn:Clean Up & Heal Walls|Clean & Heal Walls", "move_duration": 0.44}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=4.2, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.9, payload={"target": "dialog_btn:Clean Up & Heal Walls|Close", "move_duration": 0.38}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+            # Tools -> Check Architectural Layout...
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "header:tools", "item": "Check Architectural Layout...", "hold_open_ms": 560},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=5.2, payload={}),
+            DemoStep(act=2, phase=p4, kind="ui_click_widget", duration=0.9, payload={"target": "dialog_btn:Architectural Layout Checks|Close", "move_duration": 0.38}),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 5: Dimensions & Annotations (~52s) ──
+    p5 = "Dimensions, Notes & Leader Callouts"
+    steps.extend(
+        [
+            # Flyout -> Dimension Chain along North exterior wall
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:annotate", "item": "Dimension Chain", "hold_open_ms": 580},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (0.0, 0.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (192.0, 0.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (384.0, 0.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (192.0, -34.0), "move_duration": 0.46}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.4, payload={}),
+            # Flyout -> Add Dimension Lines inside Bedroom
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:annotate", "item": "Add Dimension Lines", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (192.0, 0.0), "move_duration": 0.46}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (192.0, 168.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (220.0, 84.0), "move_duration": 0.44}),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.2, payload={}),
+            # Flyout -> Add Text note below plan
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:annotate", "item": "Add Text", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=1.0, payload={"point": (20.0, 326.0), "move_duration": 0.50}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.8,
+                payload={"object_type": "text", "text": "FIRST FLOOR PLAN - 768 SQ FT", "ms_per_char": 56},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.0, payload={}),
+            # Flyout -> Leader Callout pointing to Front Entry Door
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_menu",
+                duration=2.1,
+                payload={"menu": "flyout:annotate", "item": "Leader Callout", "hold_open_ms": 560},
+            ),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (96.0, 288.0), "move_duration": 0.48}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (132.0, 324.0), "move_duration": 0.44}),
+            DemoStep(act=3, phase=p5, kind="ui_click_canvas", duration=0.95, payload={"point": (184.0, 324.0), "move_duration": 0.44}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_edit_selected_property",
+                duration=2.5,
+                payload={"object_type": "leader_callout", "text": "3'-0\" Entry Door", "ms_per_char": 58},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.8, payload={}),
+        ]
+    )
+
+    # ── Phase 6: Outro Pan & 3D Flash (~22s) ──
+    p6 = "Outro: Annotated 2D Pan & 3D Flash"
+    steps.extend(
+        [
+            DemoStep(act=3, phase=p6, kind="ui_click_widget", duration=0.8, payload={"target": "tool:pointer", "move_duration": 0.38}),
+            DemoStep(act=3, phase=p6, kind="finalize_2d", duration=0.35, payload={}),
+            DemoStep(act=3, phase=p6, kind="ui_drag_canvas", duration=2.8, payload={"start": (192.0, 144.0), "end": (250.0, 144.0), "mode": "pan"}),
+            DemoStep(act=3, phase=p6, kind="ui_drag_canvas", duration=3.4, payload={"start": (250.0, 144.0), "end": (132.0, 144.0), "mode": "pan"}),
+            DemoStep(act=3, phase=p6, kind="ui_drag_canvas", duration=2.4, payload={"start": (132.0, 144.0), "end": (192.0, 144.0), "mode": "pan"}),
+            DemoStep(act=3, phase=p6, kind="pause", duration=1.5, payload={}),
+            DemoStep(act=3, phase=p6, kind="ui_click_widget", duration=0.8, payload={"target": "view:3d", "move_duration": 0.42}),
+            DemoStep(act=3, phase=p6, kind="enter_3d", duration=0.9, payload={"time_of_day": 14.8, "keep_view_mode": True}),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="orbit_3d",
+                duration=7.0,
+                payload={
+                    "orbit_dx": 200.0,
+                    "orbit_dy": -12.0,
+                    "zoom_delta": 0.35,
+                    "sun_start": 14.8,
+                    "sun_end": 16.0,
+                },
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=1.5, payload={}),
+        ]
+    )
+
+    return _choreography_from_steps(snapshot, steps, target_total_sec=None)
+
+
 def _register_builtin_scenarios() -> None:
+    register_scenario(
+        DemoScenario(
+            scenario_id="scenario_ep1_getting_started_2d",
+            title="Ep 1: Getting Started — Your First Floor Plan in 2D",
+            category="core_tutorial",
+            description=(
+                "EstiSketch core tutorial: 2D-to-3D hook, Welcome Panel & units setup, "
+                "exterior walls with exact lengths, rooms, doors/windows presets, wall "
+                "cleanup, layout checks, dimensions, annotations & 3D flash."
+            ),
+            plan_rel_path="examples/demo_houses/2 Bed 1.5 Bath 1200 sq ft.esk",
+            requires_pro=False,
+            default_target_sec=300.0,
+            builder=scenario_ep1_getting_started_2d,
+        )
+    )
     register_scenario(
         DemoScenario(
             scenario_id="pro_ep01_framing_takeoff",

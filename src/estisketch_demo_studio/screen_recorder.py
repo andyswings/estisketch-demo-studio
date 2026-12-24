@@ -201,11 +201,45 @@ class GtkWindowFrameCapture:
         self._fallback_renderer: Any = None
         self._gi_mods: tuple[Any, Any, Any, Any] | None = None
         self._bg_color: Any = None
+        self._composite_gl_fallback: bool = False
+        self._cached_gl_texture: Any = None
+        self._cached_gl_key: tuple[int, int, float] | None = None
+        self._gl_last_render_t: float = 0.0
+        self._gl_min_interval_sec: float = 1.0 / 30.0
+        self._gl_scene_loaded_id: int | None = None
+        self._dialog_paintables: dict[int, Any] = {}
+
+    def _get_actor(self) -> Any | None:
+        return getattr(self._source, "_demo_ui_actor", None)
+
+    def _visible_transient_dialogs(self, main_win: Any) -> list[Any]:
+        actor = self._get_actor()
+        if actor is not None and hasattr(actor, "find_transient_dialogs"):
+            try:
+                return list(actor.find_transient_dialogs())
+            except Exception:
+                pass
+        return []
 
     @property
     def is_dirty(self) -> bool:
         """Whether the target window has invalidated contents since the last capture."""
-        return self._dirty
+        if self._dirty:
+            return True
+        actor = self._get_actor()
+        if actor is not None and hasattr(actor, "has_active_visuals"):
+            try:
+                if actor.has_active_visuals():
+                    return True
+            except Exception:
+                pass
+        win, _target = self._resolve_window_and_target()
+        if win is not None and self._visible_transient_dialogs(win):
+            return True
+        view_mode = str(getattr(self._source, "view_mode", "2d") or "2d").lower()
+        if view_mode != "2d":
+            return True
+        return False
 
     def _on_invalidate(self, *_args: object) -> None:
         self._dirty = True
@@ -346,6 +380,8 @@ class GtkWindowFrameCapture:
             if cx != 0.0 or cy != 0.0:
                 snap.translate(Graphene.Point().init(-cx, -cy))
             paintable.snapshot(snap, float(win_w), float(win_h))
+            self._composite_gl_viewport(snap, win, Gdk, Graphene, Gsk)
+            self._composite_overlays(snap, win, win_w, win_h, Gdk, Graphene, Gtk)
             snap.restore()
             snap.pop()
 
@@ -396,6 +432,210 @@ class GtkWindowFrameCapture:
         self._target_widget = None
         self._gi_mods = None
         self._bg_color = None
+        self._cached_gl_texture = None
+        self._cached_gl_key = None
+        self._gl_scene_loaded_id = None
+        self._dialog_paintables.clear()
+
+    def _composite_gl_viewport(
+        self,
+        snap: Any,
+        win: Any,
+        Gdk: Any,
+        Graphene: Any,
+        _Gsk: Any,
+    ) -> None:
+        """Composite an offscreen EGL 3D snapshot over ``Gtk.GLArea`` when active."""
+        if not self._composite_gl_fallback:
+            return
+        view_mode = str(getattr(self._source, "view_mode", "2d") or "2d").lower()
+        if view_mode not in ("3d", "split"):
+            self._cached_gl_texture = None
+            return
+        vp = getattr(self._source, "viewport_3d", None)
+        if vp is None or not callable(getattr(vp, "render_snapshot_rgba", None)):
+            return
+        gl_widget = getattr(vp, "_gl_area", vp)
+        try:
+            if hasattr(gl_widget, "get_mapped") and not gl_widget.get_mapped():
+                return
+            ok, rect = gl_widget.compute_bounds(win)
+            if not ok:
+                return
+            gx = float(rect.get_x())
+            gy = float(rect.get_y())
+            gw = float(rect.get_width())
+            gh = float(rect.get_height())
+            if gw < 16.0 or gh < 16.0:
+                return
+        except Exception:
+            return
+
+        now = time.monotonic()
+        render_w = make_even_dimension(max(64, int(round(gw))))
+        render_h = make_even_dimension(max(64, int(round(gh))))
+        need_render = (
+            self._cached_gl_texture is None
+            or self._cached_gl_key is None
+            or self._cached_gl_key[0] != render_w
+            or self._cached_gl_key[1] != render_h
+            or (now - self._gl_last_render_t) >= self._gl_min_interval_sec
+        )
+        if need_render:
+            try:
+                from gi.repository import GLib  # noqa: E402
+
+                # Prefer direct offscreen render on the live session so orbit/sun
+                # camera state is preserved and we skip full JSON scene reloads.
+                rgba: bytes | None = None
+                session = getattr(vp, "_session", None)
+                scene_id = id(getattr(vp, "_last_ir", None))
+                is_dirty_3d = bool(getattr(vp, "_dirty", False))
+                if (
+                    session is not None
+                    and not is_dirty_3d
+                    and self._gl_scene_loaded_id == scene_id
+                    and callable(getattr(session, "render_offscreen_rgba", None))
+                ):
+                    rgba = session.render_offscreen_rgba(render_w, render_h)
+                else:
+                    # Sync scene once if needed, then render without resetting camera
+                    ensure_fn = getattr(vp, "_ensure_session", None)
+                    if callable(ensure_fn):
+                        if is_dirty_3d or session is None:
+                            sync_fn = getattr(vp, "sync_from_canvas", None)
+                            if callable(sync_fn) and getattr(vp, "_session", None) is not None:
+                                sync_fn()
+                                vp._dirty = False
+                        session = getattr(vp, "_session", None)
+                    if session is not None and callable(getattr(session, "render_offscreen_rgba", None)):
+                        if is_dirty_3d and callable(getattr(vp, "render_snapshot_rgba", None)):
+                            rgba = vp.render_snapshot_rgba(render_w, render_h)
+                        else:
+                            rgba = session.render_offscreen_rgba(render_w, render_h)
+                        self._gl_scene_loaded_id = id(getattr(vp, "_last_ir", None))
+                    else:
+                        rgba = vp.render_snapshot_rgba(render_w, render_h)
+                        self._gl_scene_loaded_id = id(getattr(vp, "_last_ir", None))
+
+                if rgba and len(rgba) == render_w * render_h * 4:
+                    gbytes = GLib.Bytes.new(rgba)
+                    tex = Gdk.MemoryTexture.new(
+                        render_w,
+                        render_h,
+                        Gdk.MemoryFormat.R8G8B8A8,
+                        gbytes,
+                        render_w * 4,
+                    )
+                    self._cached_gl_texture = tex
+                    self._cached_gl_key = (render_w, render_h, now)
+                    self._gl_last_render_t = now
+            except Exception:
+                return
+
+        if self._cached_gl_texture is not None:
+            dst = Graphene.Rect().init(gx, gy, gw, gh)
+            snap.append_texture(self._cached_gl_texture, dst)
+
+    def _get_or_create_paintable(self, widget: Any, Gtk: Any) -> Any:
+        wid = id(widget)
+        paintable = self._dialog_paintables.get(wid)
+        if paintable is None:
+            paintable = Gtk.WidgetPaintable.new(widget)
+            self._dialog_paintables[wid] = paintable
+        return paintable
+
+    def _composite_overlays(
+        self,
+        snap: Any,
+        win: Any,
+        win_w: int,
+        win_h: int,
+        Gdk: Any,
+        Graphene: Any,
+        Gtk: Any,
+    ) -> None:
+        """Composite open transient dialogs, popovers, and the UIActor cursor."""
+        from .ui_actor import compute_transient_rect
+
+        actor = self._get_actor()
+        dialogs = self._visible_transient_dialogs(win)
+        active_ids: set[int] = set()
+
+        dim_color = Gdk.RGBA()
+        dim_color.red = 0.0
+        dim_color.green = 0.0
+        dim_color.blue = 0.0
+        dim_color.alpha = 0.28
+
+        shadow_color = Gdk.RGBA()
+        shadow_color.red = 0.0
+        shadow_color.green = 0.0
+        shadow_color.blue = 0.0
+        shadow_color.alpha = 0.36
+
+        # 1. Transient / child dialog windows
+        for dlg in dialogs:
+            try:
+                dw = int(dlg.get_width() or 0)
+                dh = int(dlg.get_height() or 0)
+                if dw <= 4 or dh <= 4:
+                    continue
+                is_modal = bool(dlg.get_modal()) if hasattr(dlg, "get_modal") else False
+                if is_modal:
+                    snap.append_color(dim_color, Graphene.Rect().init(0.0, 0.0, float(win_w), float(win_h)))
+                dx, dy, rw, rh = compute_transient_rect(win_w, win_h, dw, dh)
+                snap.append_color(shadow_color, Graphene.Rect().init(dx + 6.0, dy + 8.0, rw, rh))
+                active_ids.add(id(dlg))
+                dlg_paint = self._get_or_create_paintable(dlg, Gtk)
+                snap.save()
+                snap.translate(Graphene.Point().init(dx, dy))
+                dlg_paint.snapshot(snap, float(dw), float(dh))
+                snap.restore()
+            except Exception:
+                continue
+
+        # 2. Open popovers (menus, flyouts, dropdowns)
+        popovers: list[tuple[Any, Any]] = []
+        if actor is not None and hasattr(actor, "get_active_popovers"):
+            try:
+                popovers = actor.get_active_popovers()
+            except Exception:
+                popovers = []
+        for anchor, pop in popovers:
+            try:
+                if pop is None or not pop.get_visible():
+                    continue
+                prect = actor.get_popover_rect_in_window(anchor, pop) if actor is not None else None
+                if prect is None:
+                    continue
+                px, py, pw, ph = prect
+                snap.append_color(shadow_color, Graphene.Rect().init(px + 3.0, py + 4.0, pw, ph))
+                active_ids.add(id(pop))
+                pop_paint = self._get_or_create_paintable(pop, Gtk)
+                pop_w = max(1.0, float(pop.get_width() or pw))
+                pop_h = max(1.0, float(pop.get_height() or ph))
+                snap.save()
+                snap.translate(Graphene.Point().init(px, py))
+                pop_paint.snapshot(snap, pop_w, pop_h)
+                snap.restore()
+            except Exception:
+                continue
+
+        # Prune stale paintable cache entries
+        if len(self._dialog_paintables) > 16:
+            self._dialog_paintables = {
+                k: v for k, v in self._dialog_paintables.items() if k in active_ids
+            }
+
+        # 3. UIActor cursor & click ripples on top of everything
+        if actor is not None and hasattr(actor, "draw_overlay"):
+            try:
+                full = Graphene.Rect().init(0.0, 0.0, float(win_w), float(win_h))
+                cr = snap.append_cairo(full)
+                actor.draw_overlay(cr, win_w, win_h)
+            except Exception:
+                pass
 
 
 def _default_schedule(interval_ms: int, callback: Callable[[], bool]) -> int:
@@ -425,6 +665,7 @@ class ScreenRecorderController:
         schedule_fn: Callable[[int, Callable[[], bool]], int] | None = None,
         cancel_fn: Callable[[int], object] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        max_catchup_frames: int = _MAX_CATCHUP_FRAMES_PER_TICK,
     ) -> None:
         self._capture = frame_capture
         self._on_state_changed = on_state_changed
@@ -432,6 +673,7 @@ class ScreenRecorderController:
         self._schedule_fn = schedule_fn or _default_schedule
         self._cancel_fn = cancel_fn or _default_cancel
         self._clock = clock
+        self._max_catchup_frames = max(1, int(max_catchup_frames))
 
         self._encoder: FFmpegVideoEncoder | None = None
         self._config: RecordingConfig | None = None
@@ -642,14 +884,14 @@ class ScreenRecorderController:
                 frame_item = captured
 
         slots_needed = target_slot - self._emitted_slots
-        repeat_count = min(slots_needed, _MAX_CATCHUP_FRAMES_PER_TICK)
+        repeat_count = min(slots_needed, self._max_catchup_frames)
         if callable(frame_item) and hasattr(self._encoder, "write_frame_lazy"):
             for _ in range(repeat_count):
-                self._encoder.write_frame_lazy(frame_item, block=False)
+                self._encoder.write_frame_lazy(frame_item, block=(self._max_catchup_frames > _MAX_CATCHUP_FRAMES_PER_TICK))
         else:
             raw_bytes = frame_item() if callable(frame_item) else frame_item
             for _ in range(repeat_count):
-                self._encoder.write_frame(raw_bytes, block=False)
+                self._encoder.write_frame(raw_bytes, block=(self._max_catchup_frames > _MAX_CATCHUP_FRAMES_PER_TICK))
         self._emitted_slots = target_slot
 
         if self._frames_captured == 1 or (now - self._last_ui_emit) >= 0.2:

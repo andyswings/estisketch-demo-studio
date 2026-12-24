@@ -1,0 +1,149 @@
+"""Unit tests for UIActor, Episode 1 core tutorial scenario, and auto_record CLI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import time
+
+import cairo
+import pytest
+
+from estisketch_demo_studio import auto_record, replay
+from estisketch_demo_studio.scenarios import (
+    get_scenario,
+    list_scenarios,
+    scenario_ep1_getting_started_2d,
+    validate_scenario_steps,
+)
+from estisketch_demo_studio.ui_actor import (
+    ActorOverlayState,
+    ClickRipple,
+    compute_popover_rect,
+    compute_transient_rect,
+    cubic_ease_in_out,
+    draw_actor_overlay,
+)
+
+
+ESTISKETCH_ROOT = Path(__file__).resolve().parents[2] / "EstiSketch"
+EP1_HOOK_ESK = ESTISKETCH_ROOT / "examples" / "demo_houses" / "2 Bed 1.5 Bath 1200 sq ft.esk"
+
+
+def test_ui_actor_pure_geometry_and_easing() -> None:
+    """Verify cubic ease-in-out, transient dialog centering, and popover clamping."""
+    assert cubic_ease_in_out(-0.5) == pytest.approx(0.0)
+    assert cubic_ease_in_out(0.0) == pytest.approx(0.0)
+    assert cubic_ease_in_out(0.5) == pytest.approx(0.5)
+    assert cubic_ease_in_out(1.0) == pytest.approx(1.0)
+    assert cubic_ease_in_out(1.5) == pytest.approx(1.0)
+    assert cubic_ease_in_out(0.25) < 0.25
+    assert cubic_ease_in_out(0.75) > 0.75
+
+    dx, dy, dw, dh = compute_transient_rect(1920, 1080, 780, 560)
+    assert (dw, dh) == pytest.approx((780.0, 560.0))
+    assert dx == pytest.approx((1920 - 780) / 2.0)
+    assert dy == pytest.approx((1080 - 560) / 2.0)
+
+    # Normal popover below anchor
+    px, py, pw, ph = compute_popover_rect(1920, 1080, 100, 40, 80, 30, 220, 180)
+    assert (px, py, pw, ph) == pytest.approx((100.0, 72.0, 220.0, 180.0))
+
+    # Bottom overflow flips popover above anchor
+    px2, py2, _, _ = compute_popover_rect(1920, 1080, 100, 1020, 80, 30, 220, 180)
+    assert py2 < 1020.0
+
+    # Right overflow clamps inside window
+    px3, _, _, _ = compute_popover_rect(1920, 1080, 1850, 40, 60, 30, 220, 180)
+    assert px3 + 220.0 <= 1912.0
+
+
+def test_ui_actor_ripple_and_cairo_overlay() -> None:
+    """Verify ClickRipple lifecycle and Cairo overlay path hygiene."""
+    t0 = time.monotonic()
+    r = ClickRipple(x=240.0, y=180.0, started_at=t0, duration=0.35)
+    assert r.is_alive(t0 + 0.1) is True
+    assert r.is_alive(t0 + 0.5) is False
+    assert 0.25 < r.progress(t0 + 0.1) < 0.35
+
+    surface = cairo.ImageSurface(cairo.Format.ARGB32, 640, 480)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.paint()
+
+    state = ActorOverlayState(
+        cursor_x=240.0,
+        cursor_y=180.0,
+        cursor_visible=True,
+        clicking=True,
+        hover_active=True,
+        ripples=[r],
+    )
+    draw_actor_overlay(cr, state, now=t0 + 0.12)
+    assert cr.has_current_point() is False
+
+    surface.flush()
+    data = bytes(surface.get_data())
+    # Ensure overlay actually painted non-white pixels near the click point
+    stride = surface.get_stride()
+    non_white = 0
+    for yy in range(165, 205):
+        for xx in range(230, 260):
+            off = yy * stride + xx * 4
+            if data[off] < 245 or data[off + 1] < 245 or data[off + 2] < 245:
+                non_white += 1
+    assert non_white > 25
+
+
+def test_ep1_core_tutorial_registered_and_valid() -> None:
+    """Episode 1 core tutorial is registered, non-Pro, and passes step validation."""
+    sc = get_scenario("scenario_ep1_getting_started_2d")
+    assert sc.requires_pro is False
+    assert sc.category == "core_tutorial"
+
+    core_list = list_scenarios(category="core_tutorial", pro_available=False)
+    assert any(s.scenario_id == "scenario_ep1_getting_started_2d" for s in core_list)
+
+    if not EP1_HOOK_ESK.is_file():
+        pytest.skip("Hook demo plan missing")
+
+    snap = replay.load_demo_snapshot(EP1_HOOK_ESK)
+    choreo = scenario_ep1_getting_started_2d(snap)
+    errors = validate_scenario_steps(choreo)
+    assert errors == []
+
+    kinds = {s.kind for s in choreo.steps}
+    assert "ui_open_menu" in kinds
+    assert "ui_type_into_dialog" in kinds
+    assert "ui_select_dropdown" in kinds
+    assert "ui_edit_selected_property" in kinds
+    assert "ui_click_canvas" in kinds
+    assert "orbit_3d" in kinds
+
+    phases = {s.phase for s in choreo.steps}
+    assert len(phases) == 6
+
+
+def test_auto_record_cli_parser_and_list_scenarios(capsys: pytest.CaptureFixture[str]) -> None:
+    """auto_record parser accepts expected flags and --list-scenarios lists Episode 1."""
+    parser = auto_record.build_arg_parser()
+    args = parser.parse_args(
+        [
+            "--scenario",
+            "scenario_ep1_getting_started_2d",
+            "--output",
+            "/tmp/test_ep01.mp4",
+            "--fps",
+            "60",
+        ]
+    )
+    assert args.width == 1920
+    assert args.height == 1080
+    assert args.fps == 60
+    assert args.scenario == "scenario_ep1_getting_started_2d"
+
+    list_args = parser.parse_args(["--list-scenarios"])
+    rc = auto_record.run_auto_record(list_args)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "scenario_ep1_getting_started_2d" in out
+    assert "[CORE]" in out
