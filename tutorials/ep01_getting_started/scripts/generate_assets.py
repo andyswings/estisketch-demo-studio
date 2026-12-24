@@ -217,72 +217,32 @@ def generate_title_card(out_path: Path) -> None:
 
 
 def generate_end_card(out_path: Path) -> None:
-    """Render 1920x1080 EstiSketch end card with YouTube end-screen safe zones."""
-    base = _make_blueprint_base()
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
+    """Render 1920x1080 Episode 1 end card using the shared builder & Ep 2 hero preview."""
+    import sys
 
-    # Top accent bar + bottom accent
-    d.rectangle([0, 0, W, 8], fill=(75, 148, 255, 255))
-    d.rectangle([0, H - 10, W, H], fill=(75, 148, 255, 255))
+    tutorials_dir = EP_DIR.parent
+    if str(tutorials_dir) not in sys.path:
+        sys.path.insert(0, str(tutorials_dir))
+    from end_card_builder import extract_hero_preview, render_episode_end_card
 
-    # Header block centered above YouTube safe zone
-    f_eyebrow = _load_font(24, bold=True)
-    eyebrow = "THANKS FOR WATCHING  •  UP NEXT IN THE SERIES"
-    eb = d.textbbox((0, 0), eyebrow, font=f_eyebrow)
-    d.text(((W - (eb[2] - eb[0])) // 2, 76), eyebrow, fill=(142, 185, 245, 235), font=f_eyebrow)
+    preview_path = ASSETS_DIR / "ep02_preview_still.png"
+    ep2_video = tutorials_dir / "ep02_multistory_framing" / "ep02_final.mp4"
+    if ep2_video.is_file() and not preview_path.is_file():
+        extract_hero_preview(ep2_video, 118.5, (150, 175, 1380, 867), preview_path)
 
-    f_title = _load_font(56, bold=True)
-    headline = "Episode 2: Multi-Story Homes, Stairs, Roofs & Framing"
-    hb = d.textbbox((0, 0), headline, font=f_title)
-    d.text(((W - (hb[2] - hb[0])) // 2, 126), headline, fill=(255, 255, 255, 255), font=f_title)
-
-    f_sub = _load_font(26, bold=False)
-    sub = "Free & Open-Source EstiSketch Core  •  estisketch.com"
-    sb = d.textbbox((0, 0), sub, font=f_sub)
-    d.text(((W - (sb[2] - sb[0])) // 2, 206), sub, fill=(184, 202, 224, 225), font=f_sub)
-
-    # YouTube End-Screen Safe Zones (y: 300 -> 860)
-    card_fill = (16, 26, 40, 175)
-    card_border = (118, 178, 255, 165)
-    f_slot_title = _load_font(24, bold=True)
-    f_slot_sub = _load_font(20, bold=False)
-
-    # Left Video Slot (600 x 338 = 16:9)
-    lx, ly, lw, lh = 130, 355, 600, 338
-    d.rounded_rectangle([lx, ly, lx + lw, ly + lh], radius=16, fill=card_fill, outline=card_border, width=3)
-    d.text((lx + 34, ly + 132), "RECOMMENDED VIDEO", fill=(142, 185, 245, 220), font=f_slot_sub)
-    d.text((lx + 34, ly + 168), "YouTube End-Screen Slot", fill=(235, 242, 252, 240), font=f_slot_title)
-
-    # Center Subscribe Circle (240px diameter)
-    scx, scy, sr = W // 2, 524, 122
-    d.ellipse([scx - sr, scy - sr, scx + sr, scy + sr], fill=card_fill, outline=(75, 148, 255, 210), width=4)
-    if LOGO_PATH.is_file():
-        logo = Image.open(LOGO_PATH).convert("RGBA")
-        logo.thumbnail((116, 116), Image.Resampling.LANCZOS)
-        mask = Image.new("L", logo.size, 0)
-        ImageDraw.Draw(mask).rounded_rectangle([0, 0, logo.width - 1, logo.height - 1], radius=24, fill=255)
-        logo.putalpha(mask)
-        overlay.alpha_composite(logo, (scx - logo.width // 2, scy - logo.height // 2 - 20))
-    sub_lbl = "SUBSCRIBE"
-    slb = d.textbbox((0, 0), sub_lbl, font=f_slot_title)
-    d.text((scx - (slb[2] - slb[0]) // 2, scy + 52), sub_lbl, fill=(255, 255, 255, 245), font=f_slot_title)
-
-    # Right Next Episode / Playlist Slot (600 x 338 = 16:9)
-    rx, ry, rw, rh = W - 130 - 600, 355, 600, 338
-    d.rounded_rectangle([rx, ry, rx + rw, ry + rh], radius=16, fill=card_fill, outline=card_border, width=3)
-    d.text((rx + 34, ry + 132), "NEXT EPISODE", fill=(142, 185, 245, 220), font=f_slot_sub)
-    d.text((rx + 34, ry + 168), "Multi-Story, Stairs, Roofs & Framing", fill=(235, 242, 252, 240), font=f_slot_title)
-
-    # Clean footer callout outside safe zones
-    foot = "Like & Subscribe for the full EstiSketch Core tutorial series"
-    fb = d.textbbox((0, 0), foot, font=f_sub)
-    d.text(((W - (fb[2] - fb[0])) // 2, 920), foot, fill=(184, 202, 224, 220), font=f_sub)
-
-    out = Image.alpha_composite(base, overlay)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out.convert("RGB").save(out_path, "PNG")
-    print(f"[assets] Wrote end card: {out_path}")
+    render_episode_end_card(
+        out_path,
+        next_ep_number=2,
+        next_ep_title="Multi-Story Homes, Stairs, Roofs & Framing",
+        next_ep_short_title="Multi-Story, Winders, Guardrails & Framing",
+        highlights=(
+            "Multi-Story Levels, Layers & Ghost Tracing",
+            "Open-to-Below Floor Openings in 2D & 3D",
+            "Code-Compliant Winder Stairs & Guardrails",
+            "Porch Columns, Glulam Beams & Roof Lines",
+        ),
+        preview_image_path=preview_path if preview_path.is_file() else None,
+    )
 
 
 def _midi_to_freq(midi: int) -> float:
