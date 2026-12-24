@@ -83,6 +83,13 @@ VALID_STEP_KINDS: frozenset[str] = frozenset(
         "ui_open_summary_panel",
         "ui_photo_render_configure_and_run",
         "ui_photo_render_save",
+        # Episode 5: Exports, Blender (.glb), MCP automation, diagnostics & add-ons
+        "ui_image_export_configure_and_save",
+        "ui_export_glb_direct",
+        "ui_mcp_dialog_demo",
+        "ui_crash_dialog_inspect",
+        "ui_addon_manager_browse",
+        "ui_run_mcp_broll_client",
     }
 )
 
@@ -4699,6 +4706,376 @@ def scenario_ep4_blueprint_3d_raytrace(
     return _choreography_from_steps(snapshot, steps, target_total_sec=None)
 
 
+def scenario_ep5_export_mcp_addons(
+    snapshot: PlanSnapshot,
+    target_total_sec: float | None = None,
+) -> DemoChoreography:
+    """Episode 5 (Core Series Finale): Exports, Blender (.glb), MCP, Diagnostics & Add-ons."""
+    from pathlib import Path
+
+    ep5_assets_dir = (
+        Path(__file__).resolve().parents[2]
+        / "tutorials"
+        / "ep05_export_mcp_addons"
+        / "assets"
+    )
+    exported_png = str(ep5_assets_dir / "exported_loft_2d.png")
+    exported_glb = str(ep5_assets_dir / "modern_flat_roof_loft.glb")
+
+    ext_cam_start = {
+        "mode": "orbit",
+        "target": [0.0, 0.0, 1.45],
+        "yaw_rad": -0.78,
+        "pitch_rad": 0.36,
+        "distance_m": 16.5,
+        "walk_eye": [0.0, -9.0, 1.7],
+        "walk_yaw_rad": 1.57,
+        "walk_pitch_rad": -0.05,
+        "fov_deg": 45.0,
+    }
+    ext_cam_end = {
+        "mode": "orbit",
+        "target": [0.0, 0.0, 1.45],
+        "yaw_rad": 0.85,
+        "pitch_rad": 0.40,
+        "distance_m": 16.0,
+        "walk_eye": [0.0, -9.0, 1.7],
+        "walk_yaw_rad": 1.57,
+        "walk_pitch_rad": -0.05,
+        "fov_deg": 45.0,
+    }
+
+    steps: list[DemoStep] = []
+
+    # ── Phase 1: Hook Montage (2D -> 3D Exterior -> File Menu) ──────────────
+    p1 = "Hook: 2D to 3D & Export Menu"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/modern_flat_roof_loft.esk",
+                    "show_properties": False,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=2.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="enter_3d",
+                duration=0.8,
+                payload={
+                    "camera_state": ext_cam_start,
+                    "hide_roofs_and_ceilings": False,
+                    "hide_ceilings": False,
+                },
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_3d_set_camera_state",
+                duration=4.2,
+                payload={
+                    "camera_state": ext_cam_end,
+                    "time_of_day": 14.5,
+                    "hide_roofs_and_ceilings": False,
+                    "duration_sec": 3.8,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=0.8, payload={}),
+        ]
+    )
+
+    # ── Phase 2: High-Res Image Export ──────────────────────────────────────
+    p2 = "High-Res Image Export"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:2d", "move_duration": 0.34},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={
+                    "action": "image_export",
+                    "move_to_target": "menu:file",
+                    "move_duration": 0.38,
+                    "settle_ms": 480,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.1, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_image_export_configure_and_save",
+                duration=4.0,
+                payload={
+                    "path": exported_png,
+                    "width": 2400,
+                    "height": 1600,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.2, payload={}),
+        ]
+    )
+
+    # ── Phase 3: 3D .glb Export & Blender Sync Review ───────────────────────
+    p3 = "Blender (.glb) Export"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:3d", "move_duration": 0.34},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_3d_set_camera_state",
+                duration=0.8,
+                payload={
+                    "camera_state": ext_cam_start,
+                    "time_of_day": 15.0,
+                    "hide_roofs_and_ceilings": False,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_export_glb_direct",
+                duration=3.2,
+                payload={"path": exported_glb},
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=1.2, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={
+                    "action": "demo_blender_import_review",
+                    "settle_ms": 480,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=3.0, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "dialog_btn:Review Blender Sync Delta|Cancel", "move_duration": 0.34},
+            ),
+        ]
+    )
+
+    # ── Phase 4: Local MCP Server Automation ────────────────────────────────
+    p4 = "MCP Automation"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={
+                    "action": "mcp_server",
+                    "move_to_target": "menu:tools",
+                    "move_duration": 0.38,
+                    "settle_ms": 500,
+                },
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_mcp_dialog_demo",
+                duration=6.8,
+                payload={"port": 18765},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=0.8, payload={}),
+        ]
+    )
+
+    # ── Phase 5: Safety Nets & Diagnostics ──────────────────────────────────
+    p5 = "Recovery & Diagnostics"
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={"action": "demo_recovery_dialog", "settle_ms": 480},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.8, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "dialog_btn:Recover Unsaved Work|Decide Later", "move_duration": 0.34},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={"action": "demo_crash_dialog", "settle_ms": 480},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_crash_dialog_inspect",
+                duration=3.2,
+                payload={},
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={
+                    "action": "report_bug",
+                    "move_to_target": "menu:app",
+                    "move_duration": 0.38,
+                    "settle_ms": 620,
+                },
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=3.0, payload={}),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "dialog_btn:Report a Bug|Close", "move_duration": 0.34},
+            ),
+        ]
+    )
+
+    # ── Phase 6: Add-on Manager & Series Wrap-up ────────────────────────────
+    p6 = "Add-on Manager & Wrap-up"
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_open_dialog_action",
+                duration=0.8,
+                payload={
+                    "action": "addon_manager",
+                    "move_to_target": "menu:app",
+                    "move_duration": 0.38,
+                    "settle_ms": 520,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_addon_manager_browse",
+                duration=7.4,
+                payload={},
+            ),
+            DemoStep(
+                act=3,
+                phase=p6,
+                kind="ui_3d_set_camera_state",
+                duration=4.5,
+                payload={
+                    "camera_state": ext_cam_end,
+                    "time_of_day": 15.8,
+                    "hide_roofs_and_ceilings": False,
+                    "duration_sec": 4.0,
+                },
+            ),
+            DemoStep(act=3, phase=p6, kind="pause", duration=1.5, payload={}),
+        ]
+    )
+
+    return _choreography_from_steps(snapshot, steps, target_total_sec=None)
+
+
+def scenario_ep5_mcp_broll(
+    snapshot: PlanSnapshot,
+    target_total_sec: float | None = None,
+) -> DemoChoreography:
+    """Dedicated live MCP client B-roll recording on modern_flat_roof_loft.esk."""
+    from pathlib import Path
+
+    log_path = str(
+        Path(__file__).resolve().parents[2]
+        / "tutorials"
+        / "ep05_export_mcp_addons"
+        / "raw"
+        / "mcp_live_log.json"
+    )
+    cutaway_cam = {
+        "mode": "orbit",
+        "target": [0.0, 0.0, 1.0],
+        "yaw_rad": -0.62,
+        "pitch_rad": 0.78,
+        "distance_m": 15.8,
+        "walk_eye": [0.0, -7.0, 1.6],
+        "walk_yaw_rad": 1.57,
+        "walk_pitch_rad": -0.05,
+        "fov_deg": 48.0,
+    }
+    p1 = "MCP Live Demo"
+    steps: list[DemoStep] = [
+        DemoStep(
+            act=1,
+            phase=p1,
+            kind="load_plan",
+            duration=0.7,
+            payload={
+                "plan_rel_path": "examples/demo_houses/modern_flat_roof_loft.esk",
+                "show_properties": False,
+            },
+        ),
+        DemoStep(
+            act=1,
+            phase=p1,
+            kind="ui_click_widget",
+            duration=0.7,
+            payload={"target": "view:split", "move_duration": 0.25},
+        ),
+        DemoStep(
+            act=1,
+            phase=p1,
+            kind="ui_3d_set_camera_state",
+            duration=0.8,
+            payload={
+                "camera_state": cutaway_cam,
+                "time_of_day": 11.2,
+                "hide_roofs_and_ceilings": True,
+            },
+        ),
+        DemoStep(act=1, phase=p1, kind="pause", duration=0.6, payload={}),
+        DemoStep(
+            act=1,
+            phase=p1,
+            kind="ui_run_mcp_broll_client",
+            duration=11.0,
+            payload={"log_path": log_path, "port": 18765},
+        ),
+        DemoStep(act=1, phase=p1, kind="pause", duration=1.5, payload={}),
+    ]
+    return _choreography_from_steps(snapshot, steps, target_total_sec=None)
+
+
 def _register_builtin_scenarios() -> None:
     register_scenario(
         DemoScenario(
@@ -4764,6 +5141,34 @@ def _register_builtin_scenarios() -> None:
             requires_pro=False,
             default_target_sec=300.0,
             builder=scenario_ep4_blueprint_3d_raytrace,
+        )
+    )
+    register_scenario(
+        DemoScenario(
+            scenario_id="scenario_ep5_export_mcp_addons",
+            title="Ep 5: Exporting, Blender, MCP & Add-ons",
+            category="core_tutorial",
+            description=(
+                "EstiSketch core series finale: high-res 2D image export, 3D .glb export "
+                "& Blender sync review, local MCP server setup, recovery/crash/bug report "
+                "diagnostics, Add-on Manager & subtle EstiSketch Pro teaser."
+            ),
+            plan_rel_path="examples/demo_houses/modern_flat_roof_loft.esk",
+            requires_pro=False,
+            default_target_sec=280.0,
+            builder=scenario_ep5_export_mcp_addons,
+        )
+    )
+    register_scenario(
+        DemoScenario(
+            scenario_id="scenario_ep5_mcp_broll",
+            title="Ep 5 B-Roll: Live MCP Client Demo",
+            category="broll",
+            description="Dedicated live HTTP MCP client demo against modern_flat_roof_loft.esk.",
+            plan_rel_path="examples/demo_houses/modern_flat_roof_loft.esk",
+            requires_pro=False,
+            default_target_sec=16.0,
+            builder=scenario_ep5_mcp_broll,
         )
     )
     register_scenario(

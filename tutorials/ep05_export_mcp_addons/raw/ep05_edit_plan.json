@@ -1,0 +1,206 @@
+{
+  "raw_video": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+  "raw_duration_sec": 68.867,
+  "total_timeline_sec": 99.307,
+  "end_card_start_sec": 87.307,
+  "end_card_duration_sec": 12.0,
+  "title_card_duration_sec": 6.0,
+  "segments": [
+    {
+      "label": "Opener Hook (2D -> 3D Modern Loft)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 0.0,
+      "src_end": 9.282,
+      "speed": 1.0,
+      "tl_start": 0.0,
+      "tl_end": 9.282,
+      "tl_dur": 9.282
+    },
+    {
+      "label": "High-Res 2D Image Export (1x)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 9.282,
+      "src_end": 18.99,
+      "speed": 1.0,
+      "tl_start": 9.282,
+      "tl_end": 18.99,
+      "tl_dur": 9.708
+    },
+    {
+      "label": "3D .glb Export Dialog (1x)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 18.99,
+      "src_end": 25.39,
+      "speed": 1.0,
+      "tl_start": 18.99,
+      "tl_end": 25.39,
+      "tl_dur": 6.4
+    },
+    {
+      "label": "Blender 5.3 Orbit B-Roll (.glb)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/assets/blender_glb_preview.mp4",
+      "src_start": 0.0,
+      "src_end": 7.883,
+      "speed": 1.0,
+      "tl_start": 25.39,
+      "tl_end": 33.273,
+      "tl_dur": 7.883
+    },
+    {
+      "label": "Blender Sync Review Dialog (1x)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 25.39,
+      "src_end": 30.29,
+      "speed": 1.0,
+      "tl_start": 33.273,
+      "tl_end": 38.173,
+      "tl_dur": 4.9
+    },
+    {
+      "label": "Local MCP Server Setup (1x)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 30.29,
+      "src_end": 40.025,
+      "speed": 1.0,
+      "tl_start": 38.173,
+      "tl_end": 47.908,
+      "tl_dur": 9.735
+    },
+    {
+      "label": "MCP Live Client Demo B-Roll",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/assets/mcp_live_demo.mp4",
+      "src_start": 0.0,
+      "src_end": 11.5,
+      "speed": 1.0,
+      "tl_start": 47.908,
+      "tl_end": 59.408,
+      "tl_dur": 11.5
+    },
+    {
+      "label": "Recovery, Crash & Bug Report Dialogs (1x)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 40.025,
+      "src_end": 54.024,
+      "speed": 1.0,
+      "tl_start": 59.408,
+      "tl_end": 73.407,
+      "tl_dur": 13.999
+    },
+    {
+      "label": "Add-on Manager & Final Orbit (1x)",
+      "source": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep05_export_mcp_addons/raw/ep05_raw.mp4",
+      "src_start": 54.024,
+      "src_end": 68.224,
+      "speed": 1.0,
+      "tl_start": 73.407,
+      "tl_end": 87.607,
+      "tl_dur": 14.2
+    }
+  ],
+  "stills": [
+    {
+      "file": "exported_loft_2d.png",
+      "title": "Exported 2D PNG Preview",
+      "start_sec": 16.19,
+      "duration_sec": 2.6,
+      "fade_in": 0.35,
+      "fade_out": 0.35
+    }
+  ],
+  "lower_thirds": [
+    {
+      "file": "lt_01_image_export.png",
+      "title": "High-Res Image Export",
+      "start_sec": 9.88,
+      "duration_sec": 4.4
+    },
+    {
+      "file": "lt_02_blender_glb.png",
+      "title": "Blender (.glb) Export",
+      "start_sec": 19.59,
+      "duration_sec": 4.4
+    },
+    {
+      "file": "lt_03_mcp_automation.png",
+      "title": "MCP Automation",
+      "start_sec": 38.77,
+      "duration_sec": 4.6
+    },
+    {
+      "file": "lt_04_recovery_diagnostics.png",
+      "title": "Recovery & Diagnostics",
+      "start_sec": 60.01,
+      "duration_sec": 4.6
+    },
+    {
+      "file": "lt_05_addon_manager.png",
+      "title": "Add-on Manager",
+      "start_sec": 74.01,
+      "duration_sec": 4.6
+    }
+  ],
+  "voiceover_cues": [
+    {
+      "start_sec": 0.5,
+      "text": "Welcome to Episode 5, the EstiSketch Core finale: exports, Blender GLB, live MCP automation, diagnostics, and add-ons."
+    },
+    {
+      "start_sec": 9.88,
+      "text": "Under File, Export, Image, save crisp 2D plans or 3D snapshots in PNG or JPEG up to 4K Ultra."
+    },
+    {
+      "start_sec": 19.49,
+      "text": "From the 3D toolbar, export a self-contained GLB with materials intact."
+    },
+    {
+      "start_sec": 25.89,
+      "text": "Open it directly in Blender for custom lighting, rendering, or modeling\u2014and review parametric changes back inside EstiSketch with the Blender Sync Delta dialog."
+    },
+    {
+      "start_sec": 38.67,
+      "text": "Open Tools, Local MCP Server for a loopback JSON-RPC endpoint with optional Bearer auth and copy-ready config."
+    },
+    {
+      "start_sec": 48.31,
+      "text": "Watch a connected MCP client query totals, place a dining table, add a label, and run layout checks live inside 2D and 3D."
+    },
+    {
+      "start_sec": 60.01,
+      "text": "If something unexpected happens, autosave recovery protects unsaved work, crash notices capture scrubbed logs, and Report a Bug attaches a screenshot automatically."
+    },
+    {
+      "start_sec": 73.91,
+      "text": "Finally, the Add-on Manager lets you install and manage extensions\u2014including a future look at EstiSketch Pro for takeoffs, estimating, schedules, and CAD or PDF packages."
+    },
+    {
+      "start_sec": 87.91,
+      "text": "Thanks for completing the EstiSketch Core series! Download EstiSketch at estisketch.com, star us on GitHub, and subscribe for the upcoming EstiSketch Pro series."
+    }
+  ],
+  "music_duck_keyframes": [
+    {
+      "t": 0.0,
+      "v": 0.25
+    },
+    {
+      "t": 0.9,
+      "v": 0.11
+    },
+    {
+      "t": 86.81,
+      "v": 0.11
+    },
+    {
+      "t": 87.31,
+      "v": 0.24
+    },
+    {
+      "t": 95.71,
+      "v": 0.26
+    },
+    {
+      "t": 99.31,
+      "v": 0.0
+    }
+  ]
+}

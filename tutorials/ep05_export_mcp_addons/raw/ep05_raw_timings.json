@@ -1,0 +1,91 @@
+{
+  "metadata": {
+    "plan": "modern_flat_roof_loft.esk",
+    "plan_path": "/home/andrew/Documents/Python_Projects/EstiSketch/examples/demo_houses/modern_flat_roof_loft.esk",
+    "scenario_id": "scenario_ep5_export_mcp_addons",
+    "scenario_target_sec": 66.0,
+    "speed": 1.0,
+    "recorded": true,
+    "realistic_object_placement": true,
+    "act_targets": {
+      "act1_sec": 110.0,
+      "act2_sec": 48.0,
+      "act3_sec": 16.0
+    }
+  },
+  "total_runtime_sec": 68.224,
+  "total_runtime_timecode": "01:08.2",
+  "act_totals": {
+    "1": 18.989,
+    "2": 21.035,
+    "3": 28.199
+  },
+  "phases": [
+    {
+      "act": 1,
+      "label": "Hook: 2D to 3D & Export Menu",
+      "start_sec": 0.0,
+      "end_sec": 9.282,
+      "duration_sec": 9.282,
+      "start_timecode": "00:00.0",
+      "end_timecode": "00:09.3",
+      "demo_start_sec": 0.0,
+      "demo_end_sec": 8.7
+    },
+    {
+      "act": 1,
+      "label": "High-Res Image Export",
+      "start_sec": 9.282,
+      "end_sec": 18.99,
+      "duration_sec": 9.707,
+      "start_timecode": "00:09.3",
+      "end_timecode": "00:19.0",
+      "demo_start_sec": 8.7,
+      "demo_end_sec": 17.5
+    },
+    {
+      "act": 2,
+      "label": "Blender (.glb) Export",
+      "start_sec": 18.99,
+      "end_sec": 30.29,
+      "duration_sec": 11.301,
+      "start_timecode": "00:19.0",
+      "end_timecode": "00:30.3",
+      "demo_start_sec": 17.5,
+      "demo_end_sec": 28.8
+    },
+    {
+      "act": 2,
+      "label": "MCP Automation",
+      "start_sec": 30.29,
+      "end_sec": 40.025,
+      "duration_sec": 9.734,
+      "start_timecode": "00:30.3",
+      "end_timecode": "00:40.0",
+      "demo_start_sec": 28.8,
+      "demo_end_sec": 38.2
+    },
+    {
+      "act": 3,
+      "label": "Recovery & Diagnostics",
+      "start_sec": 40.025,
+      "end_sec": 54.024,
+      "duration_sec": 13.999,
+      "start_timecode": "00:40.0",
+      "end_timecode": "00:54.0",
+      "demo_start_sec": 38.2,
+      "demo_end_sec": 51.8
+    },
+    {
+      "act": 3,
+      "label": "Add-on Manager & Wrap-up",
+      "start_sec": 54.024,
+      "end_sec": 68.224,
+      "duration_sec": 14.2,
+      "start_timecode": "00:54.0",
+      "end_timecode": "01:08.2",
+      "demo_start_sec": 51.8,
+      "demo_end_sec": 66.0
+    }
+  ]
+}

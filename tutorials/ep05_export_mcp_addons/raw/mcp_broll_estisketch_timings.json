@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "plan": "modern_flat_roof_loft.esk",
+    "plan_path": "/home/andrew/Documents/Python_Projects/EstiSketch/examples/demo_houses/modern_flat_roof_loft.esk",
+    "scenario_id": "scenario_ep5_mcp_broll",
+    "scenario_target_sec": 15.3,
+    "speed": 1.0,
+    "recorded": true,
+    "realistic_object_placement": true,
+    "act_targets": {
+      "act1_sec": 110.0,
+      "act2_sec": 48.0,
+      "act3_sec": 16.0
+    }
+  },
+  "total_runtime_sec": 15.942,
+  "total_runtime_timecode": "00:15.9",
+  "act_totals": {
+    "1": 15.942
+  },
+  "phases": [
+    {
+      "act": 1,
+      "label": "MCP Live Demo",
+      "start_sec": 0.0,
+      "end_sec": 15.942,
+      "duration_sec": 15.942,
+      "start_timecode": "00:00.0",
+      "end_timecode": "00:15.9",
+      "demo_start_sec": 0.0,
+      "demo_end_sec": 15.3
+    }
+  ]
+}

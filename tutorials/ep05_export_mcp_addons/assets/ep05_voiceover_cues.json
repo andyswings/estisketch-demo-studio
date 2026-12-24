@@ -1,0 +1,74 @@
+[
+  {
+    "index": 0,
+    "start_sec": 0.5,
+    "end_sec": 9.45,
+    "duration_sec": 8.95,
+    "engine": "edge-tts",
+    "text": "Welcome to Episode 5, the EstiSketch Core finale: exports, Blender GLB, live MCP automation, diagnostics, and add-ons."
+  },
+  {
+    "index": 1,
+    "start_sec": 9.88,
+    "end_sec": 17.9,
+    "duration_sec": 8.02,
+    "engine": "edge-tts",
+    "text": "Under File, Export, Image, save crisp 2D plans or 3D snapshots in PNG or JPEG up to 4K Ultra."
+  },
+  {
+    "index": 2,
+    "start_sec": 19.49,
+    "end_sec": 24.31,
+    "duration_sec": 4.82,
+    "engine": "edge-tts",
+    "text": "From the 3D toolbar, export a self-contained GLB with materials intact."
+  },
+  {
+    "index": 3,
+    "start_sec": 25.89,
+    "end_sec": 35.2,
+    "duration_sec": 9.31,
+    "engine": "edge-tts",
+    "text": "Open it directly in Blender for custom lighting, rendering, or modeling\u2014and review parametric changes back inside EstiSketch with the Blender Sync Delta dialog."
+  },
+  {
+    "index": 4,
+    "start_sec": 38.67,
+    "end_sec": 46.18,
+    "duration_sec": 7.51,
+    "engine": "edge-tts",
+    "text": "Open Tools, Local MCP Server for a loopback JSON-RPC endpoint with optional Bearer auth and copy-ready config."
+  },
+  {
+    "index": 5,
+    "start_sec": 48.31,
+    "end_sec": 56.61,
+    "duration_sec": 8.3,
+    "engine": "edge-tts",
+    "text": "Watch a connected MCP client query totals, place a dining table, add a label, and run layout checks live inside 2D and 3D."
+  },
+  {
+    "index": 6,
+    "start_sec": 60.01,
+    "end_sec": 69.51,
+    "duration_sec": 9.5,
+    "engine": "edge-tts",
+    "text": "If something unexpected happens, autosave recovery protects unsaved work, crash notices capture scrubbed logs, and Report a Bug attaches a screenshot automatically."
+  },
+  {
+    "index": 7,
+    "start_sec": 73.91,
+    "end_sec": 84.37,
+    "duration_sec": 10.46,
+    "engine": "edge-tts",
+    "text": "Finally, the Add-on Manager lets you install and manage extensions\u2014including a future look at EstiSketch Pro for takeoffs, estimating, schedules, and CAD or PDF packages."
+  },
+  {
+    "index": 8,
+    "start_sec": 87.91,
+    "end_sec": 97.68,
+    "duration_sec": 9.77,
+    "engine": "edge-tts",
+    "text": "Thanks for completing the EstiSketch Core series! Download EstiSketch at estisketch.com, star us on GitHub, and subscribe for the upcoming EstiSketch Pro series."
+  }
+]

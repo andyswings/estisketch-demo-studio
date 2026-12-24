@@ -1,0 +1,264 @@
+{
+  "endpoint": "http://127.0.0.1:18765/mcp",
+  "events": [
+    {
+      "elapsed_sec": 0.8,
+      "label": "Connected to EstiSketch Live MCP",
+      "method": "initialize",
+      "request": {
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2024-11-05",
+          "clientInfo": {
+            "name": "estisketch-demo-client",
+            "version": "1.0"
+          },
+          "capabilities": {}
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2024-11-05",
+          "capabilities": {
+            "tools": {
+              "listChanged": false
+            },
+            "resources": {
+              "subscribe": false,
+              "listChanged": false
+            }
+          },
+          "serverInfo": {
+            "name": "EstiSketch",
+            "version": "1.2.0"
+          },
+          "instructions": "Local EstiSketch MCP server. Coordinates default to inches unless a `unit` argument or measurement string (e.g. \"12' 6\\\"\", \"3.5 m\") is supplied."
+        }
+      }
+    },
+    {
+      "elapsed_sec": 1.33,
+      "label": "Query live project summary",
+      "method": "tools/call",
+      "request": {
+        "method": "tools/call",
+        "params": {
+          "name": "get_project_summary",
+          "arguments": {}
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"unit_system\": \"feet_inches\",\n  \"totals\": {\n    \"net_room_area_sqft\": 1120.0,\n    \"net_room_area_display\": \"1,120.0 sq ft\",\n    \"gross_room_area_sqft\": 1120.0,\n    \"gross_room_area_display\": \"1,120.0 sq ft\",\n    \"room_perimeter_ft\": 220.0,\n    \"room_perimeter_display\": \"220.0 ft\",\n    \"total_wall_lf\": 178.0,\n    \"total_wall_display\": \"178.0 LF\",\n    \"exterior_wall_lf\": 136.0,\n    \"interior_wall_lf\": 42.0,\n    \"door_count\": 3,\n    \"window_count\": 4\n  },\n  \"levels\": [\n    {\n      \"level_id\": \"level_0\",\n      \"level_name\": \"Level 1\",\n      \"room_count\": 3,\n      \"total_room_net_sqft\": 1120.0,\n      \"wall_count\": 6,\n      \"total_wall_lf\": 178.0,\n      \"door_count\": 3,\n      \"window_count\": 4\n    }\n  ],\n  \"rooms\": [\n    {\n      \"identifier\": \"room-755d9d18-7756-4fbd-beb1-458a69c93cfd\",\n      \"room_number\": \"101\",\n      \"name\": \"Open Loft & Kitchen\",\n      \"room_type\": \"living\",\n      \"level_id\": \"level_0\",\n      \"net_area_sqft\": 728.0,\n      \"net_area_display\": \"728.0 sq ft\",\n      \"gross_area_sqft\": 728.0,\n      \"perimeter_ft\": 108.0,\n      \"is_slab\": false\n    },\n    {\n      \"identifier\": \"room-96202e0d-7b98-4739-80db-a24210f11d4e\",\n      \"room_number\": \"102\",\n      \"name\": \"Primary Bedroom\",\n      \"room_type\": \"bedroom\",\n      \"level_id\": \"level_0\",\n      \"net_area_sqft\": 224.0,\n      \"net_area_display\": \"224.0 sq ft\",\n      \"gross_area_sqft\": 224.0,\n      \"perimeter_ft\": 60.0,\n      \"is_slab\": false\n    },\n    {\n      \"identifier\": \"room-5bde89d6-a2f0-4f4b-9c44-fc799bb90583\",\n      \"room_number\": \"103\",\n      \"name\": \"Primary Bath\",\n      \"room_type\": \"bathroom\",\n      \"level_id\": \"level_0\",\n      \"net_area_sqft\": 168.0,\n      \"net_area_display\": \"168.0 sq ft\",\n      \"gross_area_sqft\": 168.0,\n      \"perimeter_ft\": 52.0,\n      \"is_slab\": false\n    }\n  ],\n  \"text_report\": \"EstiSketch Basic Project Summary\\n==================================\\nNet Room Area:   1,120.0 sq ft (Gross: 1,120.0 sq ft)\\nRoom Perimeter:  220.0 ft\\nTotal Walls:     178.0 LF (Ext: 136.0 LF | Int: 42.0 LF)\\nOpenings:        3 doors, 4 windows\\n\\nBy Level:\\n  - Level 1: 3 rooms, 1,120.0 sq ft, 178.0 LF walls, 3D / 4W\\n\\nRooms:\\n  - 101 Open Loft & Kitchen [Level 1]: 728.0 sq ft, Perim 108.0 ft\\n  - 102 Primary Bedroom [Level 1]: 224.0 sq ft, Perim 60.0 ft\\n  - 103 Primary Bath [Level 1]: 168.0 sq ft, Perim 52.0 ft\"\n}"
+            }
+          ],
+          "structuredContent": {
+            "unit_system": "feet_inches",
+            "totals": {
+              "net_room_area_sqft": 1120.0,
+              "net_room_area_display": "1,120.0 sq ft",
+              "gross_room_area_sqft": 1120.0,
+              "gross_room_area_display": "1,120.0 sq ft",
+              "room_perimeter_ft": 220.0,
+              "room_perimeter_display": "220.0 ft",
+              "total_wall_lf": 178.0,
+              "total_wall_display": "178.0 LF",
+              "exterior_wall_lf": 136.0,
+              "interior_wall_lf": 42.0,
+              "door_count": 3,
+              "window_count": 4
+            },
+            "levels": [
+              {
+                "level_id": "level_0",
+                "level_name": "Level 1",
+                "room_count": 3,
+                "total_room_net_sqft": 1120.0,
+                "wall_count": 6,
+                "total_wall_lf": 178.0,
+                "door_count": 3,
+                "window_count": 4
+              }
+            ],
+            "rooms": [
+              {
+                "identifier": "room-755d9d18-7756-4fbd-beb1-458a69c93cfd",
+                "room_number": "101",
+                "name": "Open Loft & Kitchen",
+                "room_type": "living",
+                "level_id": "level_0",
+                "net_area_sqft": 728.0,
+                "net_area_display": "728.0 sq ft",
+                "gross_area_sqft": 728.0,
+                "perimeter_ft": 108.0,
+                "is_slab": false
+              },
+              {
+                "identifier": "room-96202e0d-7b98-4739-80db-a24210f11d4e",
+                "room_number": "102",
+                "name": "Primary Bedroom",
+                "room_type": "bedroom",
+                "level_id": "level_0",
+                "net_area_sqft": 224.0,
+                "net_area_display": "224.0 sq ft",
+                "gross_area_sqft": 224.0,
+                "perimeter_ft": 60.0,
+                "is_slab": false
+              },
+              {
+                "identifier": "room-5bde89d6-a2f0-4f4b-9c44-fc799bb90583",
+                "room_number": "103",
+                "name": "Primary Bath",
+                "room_type": "bathroom",
+                "level_id": "level_0",
+                "net_area_sqft": 168.0,
+                "net_area_display": "168.0 sq ft",
+                "gross_area_sqft": 168.0,
+                "perimeter_ft": 52.0,
+                "is_slab": false
+              }
+            ],
+            "text_report": "EstiSketch Basic Project Summary\n==================================\nNet Room Area:   1,120.0 sq ft (Gross: 1,120.0 sq ft)\nRoom Perimeter:  220.0 ft\nTotal Walls:     178.0 LF (Ext: 136.0 LF | Int: 42.0 LF)\nOpenings:        3 doors, 4 windows\n\nBy Level:\n  - Level 1: 3 rooms, 1,120.0 sq ft, 178.0 LF walls, 3D / 4W\n\nRooms:\n  - 101 Open Loft & Kitchen [Level 1]: 728.0 sq ft, Perim 108.0 ft\n  - 102 Primary Bedroom [Level 1]: 224.0 sq ft, Perim 60.0 ft\n  - 103 Primary Bath [Level 1]: 168.0 sq ft, Perim 52.0 ft"
+          },
+          "isError": false
+        }
+      }
+    },
+    {
+      "elapsed_sec": 3.536,
+      "label": "Place dining table via MCP",
+      "method": "tools/call",
+      "request": {
+        "method": "tools/call",
+        "params": {
+          "name": "add_fixture",
+          "arguments": {
+            "symbol_type": "dining_table_round",
+            "position": [
+              228.0,
+              118.0
+            ],
+            "unit": "in"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"object_type\": \"fixture\",\n  \"identifier\": \"fixture-4d6b3b30-9133-41c9-9ab1-eec941bb3970\",\n  \"layer_id\": \"layer-f9b2800b-b2aa-452f-aa8e-9bfeb6b1a497\",\n  \"level_id\": \"level_0\",\n  \"visible\": true,\n  \"locked\": false,\n  \"custom_name\": \"\",\n  \"comment\": \"\",\n  \"symbol_type\": \"dining_table_round\",\n  \"label\": \"\",\n  \"category\": \"dining_furniture\",\n  \"x_in\": 228.0,\n  \"y_in\": 118.0,\n  \"width_in\": 48.0,\n  \"depth_in\": 48.0,\n  \"height_in\": 30.0,\n  \"elevation_in\": 0.0,\n  \"rotation_deg\": 0.0\n}"
+            }
+          ],
+          "structuredContent": {
+            "object_type": "fixture",
+            "identifier": "fixture-4d6b3b30-9133-41c9-9ab1-eec941bb3970",
+            "layer_id": "layer-f9b2800b-b2aa-452f-aa8e-9bfeb6b1a497",
+            "level_id": "level_0",
+            "visible": true,
+            "locked": false,
+            "custom_name": "",
+            "comment": "",
+            "symbol_type": "dining_table_round",
+            "label": "",
+            "category": "dining_furniture",
+            "x_in": 228.0,
+            "y_in": 118.0,
+            "width_in": 48.0,
+            "depth_in": 48.0,
+            "height_in": 30.0,
+            "elevation_in": 0.0,
+            "rotation_deg": 0.0
+          },
+          "isError": false
+        }
+      }
+    },
+    {
+      "elapsed_sec": 5.791,
+      "label": "Add annotation label via MCP",
+      "method": "tools/call",
+      "request": {
+        "method": "tools/call",
+        "params": {
+          "name": "add_text",
+          "arguments": {
+            "position": [
+              28.0,
+              298.0
+            ],
+            "content": "MCP Live Update",
+            "font_size": 14.0,
+            "unit": "in"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"object_type\": \"text\",\n  \"identifier\": \"text-19223434-e94a-414c-a94b-b1d04b6af76a\",\n  \"layer_id\": \"layer-f9b2800b-b2aa-452f-aa8e-9bfeb6b1a497\",\n  \"level_id\": \"level_0\",\n  \"visible\": true,\n  \"locked\": false,\n  \"custom_name\": \"\",\n  \"comment\": \"\",\n  \"x_in\": 28.0,\n  \"y_in\": 298.0,\n  \"content\": \"MCP Live Update\",\n  \"font_size\": 14.0,\n  \"rotation_deg\": 0.0\n}"
+            }
+          ],
+          "structuredContent": {
+            "object_type": "text",
+            "identifier": "text-19223434-e94a-414c-a94b-b1d04b6af76a",
+            "layer_id": "layer-f9b2800b-b2aa-452f-aa8e-9bfeb6b1a497",
+            "level_id": "level_0",
+            "visible": true,
+            "locked": false,
+            "custom_name": "",
+            "comment": "",
+            "x_in": 28.0,
+            "y_in": 298.0,
+            "content": "MCP Live Update",
+            "font_size": 14.0,
+            "rotation_deg": 0.0
+          },
+          "isError": false
+        }
+      }
+    },
+    {
+      "elapsed_sec": 8.058,
+      "label": "Verify architectural layout",
+      "method": "tools/call",
+      "request": {
+        "method": "tools/call",
+        "params": {
+          "name": "run_layout_checks",
+          "arguments": {}
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"issue_count\": 0,\n  \"issues\": []\n}"
+            }
+          ],
+          "structuredContent": {
+            "issue_count": 0,
+            "issues": []
+          },
+          "isError": false
+        }
+      }
+    }
+  ]
+}

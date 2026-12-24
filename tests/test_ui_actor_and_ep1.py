@@ -289,3 +289,38 @@ def test_ep4_blueprint_3d_raytrace_registered_and_valid() -> None:
     assert Path(str(bp_steps[0].payload["path"])).is_file()
 
 
+def test_ep5_export_mcp_addons_registered_and_valid() -> None:
+    """Episode 5 finale and MCP B-roll are registered, non-Pro, and valid."""
+    from estisketch_demo_studio.scenarios import (
+        scenario_ep5_export_mcp_addons,
+        scenario_ep5_mcp_broll,
+    )
+
+    sc = get_scenario("scenario_ep5_export_mcp_addons")
+    assert sc.requires_pro is False
+    assert sc.category == "core_tutorial"
+
+    ep5_plan = ESTISKETCH_ROOT / sc.plan_rel_path
+    if not ep5_plan.is_file():
+        pytest.skip("Ep 5 demo plan missing")
+
+    snap = replay.load_demo_snapshot(ep5_plan)
+    choreo = scenario_ep5_export_mcp_addons(snap)
+    assert validate_scenario_steps(choreo) == []
+    assert len({s.phase for s in choreo.steps}) == 6
+
+    kinds = {s.kind for s in choreo.steps}
+    assert "ui_image_export_configure_and_save" in kinds
+    assert "ui_export_glb_direct" in kinds
+    assert "ui_mcp_dialog_demo" in kinds
+    assert "ui_crash_dialog_inspect" in kinds
+    assert "ui_addon_manager_browse" in kinds
+
+    sc_broll = get_scenario("scenario_ep5_mcp_broll")
+    assert sc_broll.requires_pro is False
+    broll = scenario_ep5_mcp_broll(snap)
+    assert validate_scenario_steps(broll) == []
+    assert any(s.kind == "ui_run_mcp_broll_client" for s in broll.steps)
+
+
+

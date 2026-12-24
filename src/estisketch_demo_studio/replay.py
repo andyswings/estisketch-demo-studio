@@ -5003,6 +5003,97 @@ class DemoReplayController:
                     self.app.show_import_material_dialog()
                 elif action == "import_3d_asset" and hasattr(self.app, "show_import_3d_asset_dialog"):
                     self.app.show_import_3d_asset_dialog()
+                elif action == "image_export" and hasattr(self.app, "show_image_export_dialog"):
+                    self.app.show_image_export_dialog(initial_source="2d")
+                elif action == "mcp_server" and hasattr(self.app, "on_mcp_server"):
+                    self.app.on_mcp_server()
+                elif action == "addon_manager" and hasattr(self.app, "on_addon_manager_clicked"):
+                    self.app.on_addon_manager_clicked()
+                elif action == "report_bug" and hasattr(self.app, "on_report_bug"):
+                    self.app.on_report_bug()
+                elif action == "demo_blender_import_review":
+                    from EstiSketch.Dialogs.blender_import_dialog import BlenderImportReviewDialog
+                    from EstiSketch.blender_bridge.blender_sync import DeltaImportPlan, DeltaItem
+
+                    plan = DeltaImportPlan(
+                        items=[
+                            DeltaItem(
+                                tier="parametric",
+                                entity_id="wall-south-loft",
+                                entity_kind="wall",
+                                name="South Window Wall",
+                                summary="Updated window sill height to 2'-6\" (parametric sync)",
+                            ),
+                            DeltaItem(
+                                tier="override_3d",
+                                entity_id="fixture-island",
+                                entity_kind="fixture",
+                                name="Kitchen Island",
+                                summary="Updated countertop material tint & roughness override",
+                            ),
+                            DeltaItem(
+                                tier="custom_asset",
+                                entity_id="blender-pendant-cluster",
+                                entity_kind="fixture",
+                                name="Sculpted Pendant Cluster",
+                                summary="New custom mesh imported as reusable .GLB asset",
+                            ),
+                        ],
+                        ignored_count=2,
+                        ignored_reasons=["camera helper", "studio fill light"],
+                        plan_center_in=(240.0, 168.0),
+                    )
+                    dlg = BlenderImportReviewDialog(
+                        getattr(self.app, "window", None),
+                        plan,
+                        on_apply=lambda _accepted: None,
+                    )
+                    dlg.present()
+                elif action == "demo_recovery_dialog":
+                    from EstiSketch.autosave import RecoveryEntry
+                    from EstiSketch.Dialogs.recovery_dialog import show_recovery_dialog
+
+                    entry = RecoveryEntry(
+                        session_id="demo-recovery-session",
+                        snapshot_path=Path("/tmp/modern_flat_roof_loft_autosave.esk"),
+                        metadata_path=None,
+                        source_filepath="examples/demo_houses/modern_flat_roof_loft.esk",
+                        project_name="Modern Flat-Roof Loft",
+                        saved_utc="2026-12-24T15:30:00+00:00",
+                        pid=12345,
+                        size_bytes=4612,
+                    )
+                    show_recovery_dialog(
+                        getattr(self.app, "window", None),
+                        [entry],
+                        on_recover=lambda _e: None,
+                        on_discard_all=lambda _es: None,
+                    )
+                elif action == "demo_crash_dialog":
+                    from EstiSketch.crash_handler import CrashReport
+                    from EstiSketch.Dialogs.crash_dialog import create_crash_dialog
+
+                    report = CrashReport(
+                        title="Sample Diagnostic Crash Report",
+                        summary="RuntimeError: Demo preview trace (no actual crash occurred)",
+                        traceback_text=(
+                            "EstiSketch Diagnostic Notice (Demo Preview)\n"
+                            "Platform: Linux  •  GTK 4  •  Open-Source Core\n\n"
+                            "Traceback (most recent call last):\n"
+                            "  File \"estisketch/view3d/preview.py\", line 42, in render\n"
+                            "    validate_shader_uniforms()\n"
+                            "RuntimeError: Demo preview trace (safe to dismiss)\n"
+                        ),
+                        log_path=Path("~/.config/estisketch/crashes/last_fault.log"),
+                        is_previous_session=True,
+                        timestamp_utc="2026-12-24T15:28:12Z",
+                    )
+                    win = create_crash_dialog(
+                        getattr(self.app, "window", None),
+                        report,
+                        on_report=lambda _r: None,
+                    )
+                    win.present()
                 GLib.timeout_add(max(40, settle_ms), lambda: (self._finish_ui_step(), False)[1])
 
             target = str(payload.get("move_to_target", "") or "").strip()
@@ -5618,6 +5709,585 @@ class DemoReplayController:
                 actor.move_to_widget(sbtn, duration_sec=0.36, on_done=_do_save)
             else:
                 _do_save()
+            return
+
+        if kind == "ui_image_export_configure_and_save":
+            from gi.repository import GLib, Gtk
+            from EstiSketch import image_export
+            from .ui_actor import _extract_widget_label, iter_widget_tree
+
+            out_path = Path(str(payload.get("path", "") or ""))
+            width = int(payload.get("width", 2400))
+            height = int(payload.get("height", 1600))
+            retries = {"n": 0}
+
+            def _try_img_dlg() -> bool:
+                dlg = self._resolve_active_dialog("Export Image")
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 25:
+                        return True
+                    self._finish_ui_step()
+                    return False
+
+                combos = [w for w in iter_widget_tree(dlg) if isinstance(w, Gtk.ComboBoxText)]
+                preset_combo = combos[3] if len(combos) > 3 else None
+                switches = [w for w in iter_widget_tree(dlg) if isinstance(w, Gtk.Switch)]
+                compass_sw = switches[1] if len(switches) > 1 else (switches[0] if switches else None)
+                export_btn = None
+                for w in iter_widget_tree(dlg):
+                    if isinstance(w, Gtk.Button) and "export" in _extract_widget_label(w).lower():
+                        export_btn = w
+                        break
+
+                def _finish_export() -> None:
+                    try:
+                        if str(out_path):
+                            out_path.parent.mkdir(parents=True, exist_ok=True)
+                            sz = image_export.export_2d_plan_image(
+                                self.canvas,
+                                out_path,
+                                width=width,
+                                height=height,
+                                include_compass=True,
+                            )
+                            if hasattr(self.canvas, "update_hint"):
+                                self.canvas.update_hint(f"Exported {out_path.name} ({sz // 1024} KB)")
+                    except Exception as exc:
+                        print(f"[demo-replay] ui_image_export_configure_and_save warning: {exc}")
+                    try:
+                        dlg.destroy()
+                    except Exception:
+                        pass
+                    GLib.timeout_add(320, lambda: (self._finish_ui_step(), False)[1])
+
+                def _step_export_btn() -> None:
+                    if export_btn is not None:
+                        actor.move_to_widget(
+                            export_btn,
+                            duration_sec=0.38,
+                            on_done=lambda: (
+                                actor.spawn_click_ripple_on_widget(export_btn) if hasattr(actor, "spawn_click_ripple_on_widget") else None,
+                                GLib.timeout_add(480, lambda: (_finish_export(), False)[1]),
+                            ),
+                        )
+                    else:
+                        _finish_export()
+
+                def _step_compass() -> None:
+                    if compass_sw is not None:
+                        actor.move_to_widget(
+                            compass_sw,
+                            duration_sec=0.32,
+                            on_done=lambda: GLib.timeout_add(420, lambda: (_step_export_btn(), False)[1]),
+                        )
+                    else:
+                        _step_export_btn()
+
+                if preset_combo is not None:
+                    actor.move_to_widget(
+                        preset_combo,
+                        duration_sec=0.34,
+                        on_done=lambda: (
+                            preset_combo.set_active_id("uhd_4k"),
+                            GLib.timeout_add(
+                                680,
+                                lambda: (
+                                    preset_combo.set_active_id("print_2k"),
+                                    GLib.timeout_add(450, lambda: (_step_compass(), False)[1]),
+                                    False,
+                                )[2],
+                            ),
+                        ),
+                    )
+                else:
+                    _step_compass()
+                return False
+
+            if _try_img_dlg():
+                GLib.timeout_add(60, _try_img_dlg)
+            return
+
+        if kind == "ui_export_glb_direct":
+            from gi.repository import GLib, Gtk
+            from .ui_actor import _extract_widget_label, iter_widget_tree
+
+            out_path = Path(str(payload.get("path", "") or ""))
+            export_hud = self._resolve_ui_widget("3d_hud:export")
+
+            def _do_export() -> None:
+                try:
+                    vp = self.viewport_3d
+                    if vp is not None and str(out_path):
+                        out_path.parent.mkdir(parents=True, exist_ok=True)
+                        nbytes = vp.export_glb_to_path(str(out_path))
+                        if hasattr(self.canvas, "update_hint"):
+                            self.canvas.update_hint(f"Exported {out_path.name} ({nbytes // 1024} KB)")
+                except Exception as exc:
+                    print(f"[demo-replay] ui_export_glb_direct warning: {exc}")
+                GLib.timeout_add(420, lambda: (self._finish_ui_step(), False)[1])
+
+            if export_hud is not None:
+                def _after_open_hud() -> None:
+                    def _find_glb_btn() -> bool:
+                        vp = self.viewport_3d
+                        pop = export_hud.get_popover() if hasattr(export_hud, "get_popover") else None
+                        roots = [r for r in (pop, vp) if r is not None]
+                        glb_btn = None
+                        for root in roots:
+                            for w in iter_widget_tree(root):
+                                if isinstance(w, Gtk.Button) and ".glb" in _extract_widget_label(w).lower():
+                                    glb_btn = w
+                                    break
+                            if glb_btn is not None:
+                                break
+                        if glb_btn is not None:
+                            def _dismiss_and_export() -> None:
+                                try:
+                                    if pop is not None:
+                                        pop.popdown()
+                                    if vp is not None and hasattr(vp, "_close_hud_panel"):
+                                        vp._close_hud_panel()
+                                except Exception:
+                                    pass
+                                _do_export()
+
+                            actor.move_to_widget(
+                                glb_btn,
+                                duration_sec=0.38,
+                                on_done=lambda: GLib.timeout_add(420, lambda: (_dismiss_and_export(), False)[1]),
+                            )
+                        else:
+                            try:
+                                if pop is not None:
+                                    pop.popdown()
+                            except Exception:
+                                pass
+                            _do_export()
+                        return False
+
+                    GLib.timeout_add(620, _find_glb_btn)
+
+                actor.click_widget(export_hud, move_duration=0.38, hold_ms=160, on_done=_after_open_hud)
+            else:
+                _do_export()
+            return
+
+        if kind == "ui_mcp_dialog_demo":
+            from gi.repository import GLib, Gtk
+            from EstiSketch import config as es_config
+            from .ui_actor import _extract_widget_label, iter_widget_tree
+
+            cfg = getattr(self.app, "config", None)
+            orig_state = {
+                "MCP_ENABLED": bool(getattr(cfg, "MCP_ENABLED", False)),
+                "MCP_PORT": int(getattr(cfg, "MCP_PORT", 8765) or 8765),
+                "MCP_READ_ONLY": bool(getattr(cfg, "MCP_READ_ONLY", False)),
+                "MCP_AUTH_TOKEN": str(getattr(cfg, "MCP_AUTH_TOKEN", "") or ""),
+            }
+            demo_port = int(payload.get("port", 18765))
+            retries = {"n": 0}
+
+            def _restore_mcp() -> None:
+                if cfg is not None:
+                    for k, v in orig_state.items():
+                        setattr(cfg, k, v)
+                    try:
+                        es_config.save_config(cfg.__dict__)
+                    except Exception:
+                        pass
+                    conf_fn = getattr(self.app, "configure_mcp_server", None)
+                    if callable(conf_fn):
+                        try:
+                            conf_fn()
+                        except Exception:
+                            pass
+
+            def _try_mcp_dlg() -> bool:
+                dlg = self._resolve_active_dialog("Local MCP Server")
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 25:
+                        return True
+                    self._finish_ui_step()
+                    return False
+
+                btns: dict[str, Gtk.Button] = {}
+                for w in iter_widget_tree(dlg):
+                    if isinstance(w, Gtk.Button):
+                        lbl = _extract_widget_label(w).strip().lower()
+                        if lbl:
+                            btns[lbl] = w
+                switches = [w for w in iter_widget_tree(dlg) if isinstance(w, Gtk.Switch)]
+                spins = [w for w in iter_widget_tree(dlg) if isinstance(w, Gtk.SpinButton)]
+                enable_sw = switches[0] if switches else None
+                port_spin = spins[0] if spins else None
+                if port_spin is not None:
+                    port_spin.set_value(demo_port)
+
+                def _close_and_done() -> None:
+                    close_btn = btns.get("close")
+
+                    def _do_close() -> None:
+                        try:
+                            dlg.close()
+                        except Exception:
+                            pass
+                        _restore_mcp()
+                        GLib.timeout_add(280, lambda: (self._finish_ui_step(), False)[1])
+
+                    if close_btn is not None:
+                        actor.click_widget(close_btn, move_duration=0.32, hold_ms=140, on_done=_do_close)
+                    else:
+                        _do_close()
+
+                def _step_copy() -> None:
+                    copy_btn = btns.get("copy config")
+                    if copy_btn is not None:
+                        actor.click_widget(
+                            copy_btn,
+                            move_duration=0.34,
+                            hold_ms=160,
+                            on_done=lambda: GLib.timeout_add(900, lambda: (_close_and_done(), False)[1]),
+                        )
+                    else:
+                        GLib.timeout_add(900, lambda: (_close_and_done(), False)[1])
+
+                def _step_apply() -> None:
+                    apply_btn = btns.get("apply")
+
+                    def _ensure_listening_status() -> None:
+                        try:
+                            from EstiSketch.mcp import LocalMcpHttpServer, McpSession, build_mcp_server
+
+                            if getattr(self.app, "_mcp_http_server", None) is None:
+                                sess = McpSession(canvas=self.canvas, app=self.app)
+                                srv = build_mcp_server(sess, read_only=False, executor=getattr(self.app, "_run_on_main_thread", None))
+                                http_srv = LocalMcpHttpServer(srv, host="127.0.0.1", port=demo_port, auth_token="")
+                                http_srv.start()
+                                self.app._mcp_http_server = http_srv
+                                for w in iter_widget_tree(dlg):
+                                    if isinstance(w, Gtk.Label) and "status:" in str(w.get_text() or "").lower():
+                                        w.set_text(f"Status: Listening on http://127.0.0.1:{demo_port}/mcp")
+                                        break
+                        except Exception as exc:
+                            print(f"[demo-replay] ui_mcp_dialog_demo listener warn: {exc}")
+
+                    if apply_btn is not None:
+                        actor.click_widget(
+                            apply_btn,
+                            move_duration=0.34,
+                            hold_ms=160,
+                            on_done=lambda: (
+                                _ensure_listening_status(),
+                                GLib.timeout_add(2200, lambda: (_step_copy(), False)[1]),
+                            ),
+                        )
+                    else:
+                        _ensure_listening_status()
+                        GLib.timeout_add(1600, lambda: (_step_copy(), False)[1])
+
+                def _step_enable() -> None:
+                    if enable_sw is not None:
+                        actor.move_to_widget(
+                            enable_sw,
+                            duration_sec=0.34,
+                            on_done=lambda: (
+                                enable_sw.set_active(True),
+                                GLib.timeout_add(480, lambda: (_step_apply(), False)[1]),
+                            ),
+                        )
+                    else:
+                        _step_apply()
+
+                gen_btn = btns.get("generate")
+                if gen_btn is not None:
+                    actor.click_widget(
+                        gen_btn,
+                        move_duration=0.36,
+                        hold_ms=160,
+                        on_done=lambda: GLib.timeout_add(580, lambda: (_step_enable(), False)[1]),
+                    )
+                else:
+                    _step_enable()
+                return False
+
+            if _try_mcp_dlg():
+                GLib.timeout_add(60, _try_mcp_dlg)
+            return
+
+        if kind == "ui_crash_dialog_inspect":
+            from gi.repository import GLib, Gtk
+            from .ui_actor import _extract_widget_label, iter_widget_tree
+
+            retries = {"n": 0}
+
+            def _try_crash_dlg() -> bool:
+                dlg = self._resolve_active_dialog("EstiSketch Encountered an Error")
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 25:
+                        return True
+                    self._finish_ui_step()
+                    return False
+
+                expander = next((w for w in iter_widget_tree(dlg) if isinstance(w, Gtk.Expander)), None)
+                dismiss_btn = next(
+                    (
+                        w
+                        for w in iter_widget_tree(dlg)
+                        if isinstance(w, Gtk.Button)
+                        and _extract_widget_label(w).strip().lower() in ("dismiss", "continue")
+                    ),
+                    None,
+                )
+
+                def _step_dismiss() -> None:
+                    if dismiss_btn is not None:
+                        actor.click_widget(
+                            dismiss_btn,
+                            move_duration=0.34,
+                            hold_ms=150,
+                            on_done=lambda: GLib.timeout_add(240, lambda: (self._finish_ui_step(), False)[1]),
+                        )
+                    else:
+                        dlg.close()
+                        GLib.timeout_add(240, lambda: (self._finish_ui_step(), False)[1])
+
+                if expander is not None:
+                    actor.move_to_widget(
+                        expander,
+                        duration_sec=0.34,
+                        on_done=lambda: (
+                            expander.set_expanded(True),
+                            GLib.timeout_add(1900, lambda: (_step_dismiss(), False)[1]),
+                        ),
+                    )
+                else:
+                    GLib.timeout_add(1400, lambda: (_step_dismiss(), False)[1])
+                return False
+
+            if _try_crash_dlg():
+                GLib.timeout_add(60, _try_crash_dlg)
+            return
+
+        if kind == "ui_addon_manager_browse":
+            from gi.repository import GLib, Gtk
+            from .ui_actor import _extract_widget_label, iter_widget_tree
+
+            retries = {"n": 0}
+
+            def _try_addon_dlg() -> bool:
+                dlg = self._resolve_active_dialog("Add-on Manager")
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 25:
+                        return True
+                    self._finish_ui_step()
+                    return False
+
+                browse_btn = None
+                site_btn = None
+                close_btn = None
+                for w in iter_widget_tree(dlg):
+                    if isinstance(w, (Gtk.Button, Gtk.ToggleButton)):
+                        lbl = _extract_widget_label(w).strip().lower()
+                        if "browse" in lbl and "install" in lbl:
+                            browse_btn = w
+                        elif "estisketch.com" in lbl:
+                            site_btn = w
+                        elif lbl == "close":
+                            close_btn = w
+
+                def _step_close() -> None:
+                    if close_btn is not None:
+                        actor.click_widget(
+                            close_btn,
+                            move_duration=0.34,
+                            hold_ms=150,
+                            on_done=lambda: GLib.timeout_add(260, lambda: (self._finish_ui_step(), False)[1]),
+                        )
+                    else:
+                        dlg.close()
+                        GLib.timeout_add(260, lambda: (self._finish_ui_step(), False)[1])
+
+                def _step_site_teaser() -> None:
+                    if site_btn is not None:
+                        actor.move_to_widget(
+                            site_btn,
+                            duration_sec=0.40,
+                            on_done=lambda: GLib.timeout_add(2400, lambda: (_step_close(), False)[1]),
+                        )
+                    else:
+                        GLib.timeout_add(1600, lambda: (_step_close(), False)[1])
+
+                def _step_browse() -> None:
+                    if browse_btn is not None:
+                        actor.click_widget(
+                            browse_btn,
+                            move_duration=0.36,
+                            hold_ms=150,
+                            on_done=lambda: GLib.timeout_add(1700, lambda: (_step_site_teaser(), False)[1]),
+                        )
+                    else:
+                        stack = getattr(dlg, "_stack", None)
+                        if stack is not None:
+                            stack.set_visible_child_name("browse")
+                        GLib.timeout_add(1500, lambda: (_step_site_teaser(), False)[1])
+
+                GLib.timeout_add(1600, lambda: (_step_browse(), False)[1])
+                return False
+
+            if _try_addon_dlg():
+                GLib.timeout_add(60, _try_addon_dlg)
+            return
+
+        if kind == "ui_run_mcp_broll_client":
+            import json as _json
+            import threading
+            import time as _time
+            import urllib.request
+            from gi.repository import GLib
+            from EstiSketch.mcp import LocalMcpHttpServer, McpSession, build_mcp_server
+
+            log_path = Path(str(payload.get("log_path", "") or ""))
+            port = int(payload.get("port", 18765))
+
+            def _exec_on_main(fn):
+                done = threading.Event()
+                box: dict[str, object] = {}
+
+                def _cb() -> bool:
+                    try:
+                        box["res"] = fn()
+                    except Exception as exc:
+                        box["err"] = exc
+                    finally:
+                        done.set()
+                    return False
+
+                GLib.idle_add(_cb)
+                done.wait(timeout=10.0)
+                if "err" in box:
+                    raise box["err"]  # type: ignore[misc]
+                return box.get("res")
+
+            session = McpSession(
+                canvas=self.canvas,
+                app=self.app,
+                on_mutated=lambda: GLib.idle_add(lambda: (getattr(self.app, "_refresh_sidebar_layers", lambda: None)(), False)[1]),
+            )
+            mcp_srv = build_mcp_server(session, read_only=False, executor=_exec_on_main)
+            http_srv = LocalMcpHttpServer(mcp_srv, host="127.0.0.1", port=port, auth_token="")
+            http_srv.start()
+
+            url = f"http://127.0.0.1:{http_srv.port}/mcp"
+            events: list[dict[str, object]] = []
+            t0 = _time.monotonic()
+
+            def _rpc(req_id: int, method: str, params: dict[str, object]) -> dict[str, object]:
+                body = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+                data = _json.dumps(body).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=data,
+                    headers={"Content-Type": "application/json", "Accept": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10.0) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return _json.loads(raw)
+
+            def _worker() -> None:
+                try:
+                    _time.sleep(0.8)
+                    calls = [
+                        (
+                            1,
+                            "initialize",
+                            {
+                                "protocolVersion": "2024-11-05",
+                                "clientInfo": {"name": "estisketch-demo-client", "version": "1.0"},
+                                "capabilities": {},
+                            },
+                            "Connected to EstiSketch Live MCP",
+                        ),
+                        (2, "tools/call", {"name": "get_project_summary", "arguments": {}}, "Query live project summary"),
+                        (
+                            3,
+                            "tools/call",
+                            {
+                                "name": "add_fixture",
+                                "arguments": {"symbol_type": "dining_table_round", "position": [228.0, 118.0], "unit": "in"},
+                            },
+                            "Place dining table via MCP",
+                        ),
+                        (
+                            4,
+                            "tools/call",
+                            {
+                                "name": "add_text",
+                                "arguments": {
+                                    "position": [28.0, 298.0],
+                                    "content": "MCP Live Update",
+                                    "font_size": 14.0,
+                                    "unit": "in",
+                                },
+                            },
+                            "Add annotation label via MCP",
+                        ),
+                        (5, "tools/call", {"name": "run_layout_checks", "arguments": {}}, "Verify architectural layout"),
+                    ]
+                    for req_id, method, params, label in calls:
+                        ts = round(_time.monotonic() - t0, 3)
+                        try:
+                            resp = _rpc(req_id, method, params)
+                        except Exception as exc:
+                            resp = {"error": str(exc)}
+                        events.append(
+                            {
+                                "elapsed_sec": ts,
+                                "label": label,
+                                "method": method,
+                                "request": {"method": method, "params": params},
+                                "response": resp,
+                            }
+                        )
+                        if method != "initialize":
+                            def _refresh_views() -> bool:
+                                try:
+                                    if hasattr(self.canvas, "queue_draw"):
+                                        self.canvas.queue_draw()
+                                    if self.viewport_3d is not None:
+                                        if hasattr(self.viewport_3d, "sync_from_canvas"):
+                                            self.viewport_3d.sync_from_canvas()
+                                        elif hasattr(self.viewport_3d, "mark_dirty"):
+                                            self.viewport_3d.mark_dirty()
+                                        elif hasattr(self.viewport_3d, "refresh_scene"):
+                                            self.viewport_3d.refresh_scene()
+                                        if hasattr(self.viewport_3d, "queue_draw"):
+                                            self.viewport_3d.queue_draw()
+                                except Exception:
+                                    pass
+                                return False
+
+                            GLib.idle_add(_refresh_views)
+                        _time.sleep(0.5 if method == "initialize" else 2.2)
+
+                    if str(log_path):
+                        log_path.parent.mkdir(parents=True, exist_ok=True)
+                        log_path.write_text(
+                            _json.dumps({"endpoint": url, "events": events}, indent=2),
+                            encoding="utf-8",
+                        )
+                finally:
+                    try:
+                        http_srv.stop()
+                    except Exception:
+                        pass
+                    GLib.idle_add(lambda: (self._finish_ui_step(), False)[1])
+
+            threading.Thread(target=_worker, daemon=True).start()
             return
 
         if kind == "ui_set_spin":

@@ -247,12 +247,12 @@ def generate_end_card(out_path: Path) -> None:
         next_ep_title="Exporting, Blender (.glb), MCP Automation & Add-ons",
         next_ep_short_title="Export, Blender, MCP & Add-ons",
         highlights=(
-            "Export PDFs, Images, DXF & .GLB Models",
-            "Round-Trip Scenes Directly Into Blender",
-            "Automate Plans With EstiSketch MCP Tools",
-            "Extend EstiSketch With Custom Add-ons",
+            "High-Res 2D & 3D PNG / JPG Image Export",
+            "3D .GLB Export & Blender Round-Tripping",
+            "Local HTTP MCP Server & Live Automation",
+            "Recovery, Diagnostics & Add-on Manager",
         ),
-        preview_image_path=None,
+        preview_image_path=ASSETS_DIR / "ep05_preview_still.png",
     )
 
 
