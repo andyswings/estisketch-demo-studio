@@ -1,0 +1,80 @@
+{
+  "metadata": {
+    "plan": "curved_sunroom_bay_window.esk",
+    "plan_path": "/home/andrew/Documents/Python_Projects/EstiSketch/examples/demo_houses/curved_sunroom_bay_window.esk",
+    "scenario_id": "scenario_ep4_blueprint_3d_raytrace",
+    "scenario_target_sec": 96.5,
+    "speed": 1.0,
+    "recorded": true,
+    "realistic_object_placement": true,
+    "act_targets": {
+      "act1_sec": 110.0,
+      "act2_sec": 48.0,
+      "act3_sec": 16.0
+    }
+  },
+  "total_runtime_sec": 101.165,
+  "total_runtime_timecode": "01:41.2",
+  "act_totals": {
+    "1": 39.272,
+    "2": 38.038,
+    "3": 23.855
+  },
+  "phases": [
+    {
+      "act": 1,
+      "label": "Hook: 2D to Live 3D & Raytrace",
+      "start_sec": 0.0,
+      "end_sec": 11.689,
+      "duration_sec": 11.689,
+      "start_timecode": "00:00.0",
+      "end_timecode": "00:11.7",
+      "demo_start_sec": 0.0,
+      "demo_end_sec": 11.1
+    },
+    {
+      "act": 1,
+      "label": "Blueprint Import, Straighten & Tracing",
+      "start_sec": 11.689,
+      "end_sec": 39.272,
+      "duration_sec": 27.583,
+      "start_timecode": "00:11.7",
+      "end_timecode": "00:39.3",
+      "demo_start_sec": 11.1,
+      "demo_end_sec": 37.9
+    },
+    {
+      "act": 2,
+      "label": "Split 2D/3D & First-Person Walkthrough",
+      "start_sec": 39.272,
+      "end_sec": 70.067,
+      "duration_sec": 30.795,
+      "start_timecode": "00:39.3",
+      "end_timecode": "01:10.1",
+      "demo_start_sec": 37.9,
+      "demo_end_sec": 67.3
+    },
+    {
+      "act": 2,
+      "label": "Live Project Summary Panel",
+      "start_sec": 70.067,
+      "end_sec": 77.31,
+      "duration_sec": 7.243,
+      "start_timecode": "01:10.1",
+      "end_timecode": "01:17.3",
+      "demo_start_sec": 67.3,
+      "demo_end_sec": 73.0
+    },
+    {
+      "act": 3,
+      "label": "Native Rust Raytracer",
+      "start_sec": 77.31,
+      "end_sec": 101.165,
+      "duration_sec": 23.855,
+      "start_timecode": "01:17.3",
+      "end_timecode": "01:41.2",
+      "demo_start_sec": 73.0,
+      "demo_end_sec": 96.5
+    }
+  ]
+}

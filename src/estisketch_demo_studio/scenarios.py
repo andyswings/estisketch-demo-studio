@@ -71,6 +71,18 @@ VALID_STEP_KINDS: frozenset[str] = frozenset(
         "ui_dialog_toggle_switch",
         "ui_fixture_browser_pick",
         "ui_set_fixture_tool",
+        # Episode 4: Blueprint tracing, live 3D walkthrough, summary & native raytracer
+        "walk_3d",
+        "ui_import_blueprint",
+        "ui_blueprint_straighten_drag",
+        "ui_blueprint_apply_straighten",
+        "ui_blueprint_click_px",
+        "ui_3d_set_camera_state",
+        "ui_3d_click_hud",
+        "ui_3d_set_sun_time",
+        "ui_open_summary_panel",
+        "ui_photo_render_configure_and_run",
+        "ui_photo_render_save",
     }
 )
 
@@ -4236,6 +4248,457 @@ def scenario_ep3_interiors_assets(
     return _choreography_from_steps(snapshot, steps, target_total_sec=None)
 
 
+# ---------------------------------------------------------------------------
+# Episode 4: Blueprint Tracing, Live 3D & Native Raytracing (Core Tutorial)
+# ---------------------------------------------------------------------------
+
+def scenario_ep4_blueprint_3d_raytrace(
+    snapshot: DemoProjectSnapshot,
+    config: DemoReplayConfig | None = None,
+) -> DemoChoreography:
+    """Core EstiSketch tutorial Ep 4: Blueprint Tracing, Live 3D & Native Raytracing.
+
+    1. Hook: 2D curved sunroom plan -> exact live 3D cutaway pose matching hero raytrace
+    2. Blueprint import (+3.5° tilted scan), Straighten 4 corner handles, Calibrate 24'-0", trace 3 walls
+    3. Split 2D/3D mode: Dollhouse orbit -> First-Person Walkthrough -> live 2D edit synced in 3D
+    4. Summary Panel: live net area, wall LF & room breakdown totals
+    5. Native Rust Raytracer (`PhotoRenderDialog`): live sun/sky adjust, configure, render & save
+    """
+    import json
+    from pathlib import Path
+
+    ep4_dir = Path(__file__).resolve().parents[2] / "tutorials" / "ep04_blueprint_3d_raytrace"
+    assets_dir = ep4_dir / "assets"
+    bp_path = str(assets_dir / "sample_tilted_blueprint.png")
+    bp_meta = json.loads((assets_dir / "sample_tilted_blueprint_meta.json").read_text(encoding="utf-8"))
+    rt_presets = json.loads((assets_dir / "raytrace_camera_presets.json").read_text(encoding="utf-8"))
+    save_preview_path = str(ep4_dir / "raw" / "live_preview_save.png")
+
+    rot_corners = bp_meta["rotated_sheet_corners_px"]
+    w_corners = bp_meta["wall_corners_after_straighten_px"]
+    int_preset = rt_presets["interior"]
+    walk_cfg = rt_presets["walk_path"]
+
+    steps: list[DemoStep] = []
+
+    # ── Phase 1: Hook — 2D Plan -> Live 3D Cutaway (feeds raytrace cross-fade) ─
+    p1 = "Hook: 2D to Live 3D & Raytrace"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/curved_sunroom_bay_window.esk",
+                    "show_properties": False,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=3.2, payload={}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:3d", "move_duration": 0.36},
+            ),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_3d_set_camera_state",
+                duration=0.9,
+                payload={
+                    "camera_state": int_preset["camera_state"],
+                    "time_of_day": int_preset["time_of_day"],
+                    "hide_roofs_and_ceilings": True,
+                },
+            ),
+            DemoStep(act=1, phase=p1, kind="pause", duration=5.0, payload={}),
+            DemoStep(
+                act=1,
+                phase=p1,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "view:2d", "move_duration": 0.32},
+            ),
+        ]
+    )
+
+    # ── Phase 2: Blueprint Import, Straighten, Calibrate & Trace Walls ──────
+    p2 = "Blueprint Import, Straighten & Tracing"
+    steps.extend(
+        [
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="reset_blank_plan",
+                duration=0.6,
+                payload={"show_properties": True, "bounds": (-80.0, -80.0, 680.0, 520.0)},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_import_blueprint",
+                duration=0.9,
+                payload={"path": bp_path, "opacity": 0.78, "pad_in": 48.0},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.4, payload={}),
+            # Start Straighten tool from LayersPanel Blueprints section
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "layers:bp_straighten", "move_duration": 0.42},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=0.8, payload={}),
+            # Drag all 4 corner handles visibly onto the tilted sheet border crosshairs
+            *[
+                DemoStep(
+                    act=1,
+                    phase=p2,
+                    kind="ui_blueprint_straighten_drag",
+                    duration=1.1,
+                    payload={
+                        "corner_index": i,
+                        "target_px": rot_corners[i],
+                        "duration_sec": 0.65,
+                    },
+                )
+                for i in range(4)
+            ],
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.4, payload={}),
+            # Click Apply -> blueprint snaps level!
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_apply_straighten",
+                duration=1.0,
+                payload={"refit": True, "pad_in": 48.0},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.2, payload={}),
+            # Calibrate using known 24'-0" North exterior wall span
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "layers:bp_calibrate", "move_duration": 0.38},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_click_px",
+                duration=0.8,
+                payload={"px": w_corners["top_left"][0], "py": w_corners["top_left"][1], "move_duration": 0.48},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_click_px",
+                duration=0.8,
+                payload={"px": w_corners["top_right"][0], "py": w_corners["top_right"][1], "move_duration": 0.50},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_type_into_dialog",
+                duration=1.6,
+                payload={
+                    "dialog_title": "Calibrate Blueprint",
+                    "text": bp_meta["calibration_distance_text"],
+                    "button": "Calibrate",
+                    "ms_per_char": 65,
+                },
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=1.6, payload={}),
+            # Trace 3 exterior walls cleanly directly over the straightened & calibrated blueprint
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "tool:draw_walls", "move_duration": 0.32},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_click_px",
+                duration=0.8,
+                payload={"px": w_corners["top_left"][0], "py": w_corners["top_left"][1], "move_duration": 0.42},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_click_px",
+                duration=0.9,
+                payload={"px": w_corners["top_right"][0], "py": w_corners["top_right"][1], "move_duration": 0.52},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_click_px",
+                duration=0.9,
+                payload={"px": w_corners["bottom_right"][0], "py": w_corners["bottom_right"][1], "move_duration": 0.52},
+            ),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_blueprint_click_px",
+                duration=0.9,
+                payload={"px": w_corners["bottom_left"][0], "py": w_corners["bottom_left"][1], "move_duration": 0.52},
+            ),
+            DemoStep(act=1, phase=p2, kind="ui_finish_wall_chain", duration=0.3, payload={}),
+            DemoStep(
+                act=1,
+                phase=p2,
+                kind="ui_click_widget",
+                duration=0.5,
+                payload={"target": "tool:select", "move_duration": 0.28},
+            ),
+            DemoStep(act=1, phase=p2, kind="pause", duration=2.0, payload={}),
+        ]
+    )
+
+    # ── Phase 3: Split 2D/3D, Dollhouse Orbit, Walkthrough & Live 2D Sync ───
+    p3 = "Split 2D/3D & First-Person Walkthrough"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/curved_sunroom_bay_window.esk",
+                    "show_properties": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:split", "move_duration": 0.36},
+            ),
+            # Dollhouse orbit mode (cutaway with roofs & ceilings OFF)
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_3d_set_camera_state",
+                duration=0.8,
+                payload={
+                    "camera_state": int_preset["camera_state"],
+                    "time_of_day": int_preset["time_of_day"],
+                    "hide_roofs_and_ceilings": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="orbit_3d",
+                duration=7.5,
+                payload={
+                    "orbit_dx": 145.0,
+                    "orbit_dy": -6.0,
+                    "zoom_delta": -0.25,
+                    "sun_start": 10.5,
+                    "sun_end": 12.2,
+                },
+            ),
+            # Switch to First-Person Walkthrough mode (restore roofs & ceilings!)
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_3d_click_hud",
+                duration=0.7,
+                payload={"button": "Walk", "move_duration": 0.38},
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_3d_set_camera_state",
+                duration=0.7,
+                payload={
+                    "camera_state": {
+                        "mode": "walkthrough",
+                        "target": [2.0, 0.0, 1.4],
+                        "yaw_rad": -0.72,
+                        "pitch_rad": 0.78,
+                        "distance_m": 13.6,
+                        "walk_eye": walk_cfg["start_eye"],
+                        "walk_yaw_rad": walk_cfg["start_yaw"],
+                        "walk_pitch_rad": walk_cfg["start_pitch"],
+                        "fov_deg": walk_cfg["fov_deg"],
+                    },
+                    "time_of_day": 11.2,
+                    "roofs_visible": True,
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="walk_3d",
+                duration=6.5,
+                payload={
+                    "start_eye": walk_cfg["start_eye"],
+                    "end_eye": walk_cfg["mid_eye"],
+                    "start_yaw": walk_cfg["start_yaw"],
+                    "end_yaw": walk_cfg["mid_yaw"],
+                    "start_pitch": walk_cfg["start_pitch"],
+                    "end_pitch": walk_cfg["mid_pitch"],
+                    "fov_deg": walk_cfg["fov_deg"],
+                },
+            ),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="walk_3d",
+                duration=6.5,
+                payload={
+                    "start_eye": walk_cfg["mid_eye"],
+                    "end_eye": walk_cfg["end_eye"],
+                    "start_yaw": walk_cfg["mid_yaw"],
+                    "end_yaw": walk_cfg["end_yaw"],
+                    "start_pitch": walk_cfg["mid_pitch"],
+                    "end_pitch": walk_cfg["end_pitch"],
+                    "fov_deg": walk_cfg["fov_deg"],
+                },
+            ),
+            # Live 2D Edit -> Instant 3D Sync (switch back to dollhouse cutaway + change Great Room floor pattern!)
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_3d_set_camera_state",
+                duration=0.7,
+                payload={
+                    "camera_state": int_preset["camera_state"],
+                    "time_of_day": int_preset["time_of_day"],
+                    "hide_roofs_and_ceilings": True,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=0.8, payload={}),
+            DemoStep(
+                act=2,
+                phase=p3,
+                kind="ui_edit_selected_property",
+                duration=1.4,
+                payload={
+                    "object_type": "room",
+                    "room_name": "Great Room",
+                    "dropdown_field": "pattern_combo",
+                    "dropdown_selection": "herringbone",
+                    "hold_open_ms": 580,
+                },
+            ),
+            DemoStep(act=2, phase=p3, kind="pause", duration=2.4, payload={}),
+        ]
+    )
+
+    # ── Phase 4: Summary Panel ──────────────────────────────────────────────
+    p4 = "Live Project Summary Panel"
+    steps.extend(
+        [
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_open_summary_panel",
+                duration=0.9,
+                payload={"settle_ms": 420},
+            ),
+            DemoStep(act=2, phase=p4, kind="pause", duration=4.2, payload={}),
+            DemoStep(
+                act=2,
+                phase=p4,
+                kind="ui_click_widget",
+                duration=0.6,
+                payload={"target": "dialog_btn:Project Summary|Close", "move_duration": 0.34},
+            ),
+        ]
+    )
+
+    # ── Phase 5: Native Rust Raytracer (PhotoRenderDialog) ──────────────────
+    p5 = "Native Rust Raytracer"
+    steps.extend(
+        [
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_click_widget",
+                duration=0.7,
+                payload={"target": "view:3d", "move_duration": 0.36},
+            ),
+            # Restore clean original wood_plank floor (reload cleanly) & apply exact raytrace hero camera
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="load_plan",
+                duration=0.7,
+                payload={
+                    "plan_rel_path": "examples/demo_houses/curved_sunroom_bay_window.esk",
+                    "show_properties": False,
+                },
+            ),
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_3d_set_camera_state",
+                duration=0.9,
+                payload={
+                    "camera_state": int_preset["camera_state"],
+                    "time_of_day": 8.4,
+                    "hide_roofs_and_ceilings": True,
+                },
+            ),
+            # Smoothly sweep daylight sun angle across the cutaway interior!
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_3d_set_sun_time",
+                duration=2.4,
+                payload={"target_hour": int_preset["time_of_day"], "duration_sec": 2.1},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=1.0, payload={}),
+            # Open Photo Render Dialog right from the 3D HUD toolbar
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_3d_click_hud",
+                duration=0.8,
+                payload={"button": "Render", "move_duration": 0.38},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=0.8, payload={}),
+            # Configure 1280x720, Standard (128 spp), toggle AgX->ACES Filmic, +0.15 EV, click Render
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_photo_render_configure_and_run",
+                duration=4.5,
+                payload={
+                    "resolution_index": 2,
+                    "samples_index": 1,
+                    "mapper_index": 0,
+                    "exposure_ev": int_preset["exposure_ev"],
+                },
+            ),
+            # Let the native Rust path tracer visibly refine progressive tiles live!
+            DemoStep(act=3, phase=p5, kind="pause", duration=8.5, payload={}),
+            # Save image cleanly without blocking on an OS FileDialog
+            DemoStep(
+                act=3,
+                phase=p5,
+                kind="ui_photo_render_save",
+                duration=1.2,
+                payload={"path": save_preview_path},
+            ),
+            DemoStep(act=3, phase=p5, kind="pause", duration=2.0, payload={}),
+        ]
+    )
+
+    return _choreography_from_steps(snapshot, steps, target_total_sec=None)
+
+
 def _register_builtin_scenarios() -> None:
     register_scenario(
         DemoScenario(
@@ -4284,6 +4747,23 @@ def _register_builtin_scenarios() -> None:
             requires_pro=False,
             default_target_sec=300.0,
             builder=scenario_ep3_interiors_assets,
+        )
+    )
+    register_scenario(
+        DemoScenario(
+            scenario_id="scenario_ep4_blueprint_3d_raytrace",
+            title="Ep 4: Blueprint Tracing, Live 3D & Native Raytracing",
+            category="core_tutorial",
+            description=(
+                "EstiSketch core tutorial: 2D-to-3D-to-raytrace hook, blueprint import & "
+                "perspective straightening, calibration & wall tracing, split 2D/3D dollhouse "
+                "orbit & first-person walkthrough, live 2D-to-3D edit sync, Project Summary, "
+                "and native Rust path-tracing preview."
+            ),
+            plan_rel_path="examples/demo_houses/curved_sunroom_bay_window.esk",
+            requires_pro=False,
+            default_target_sec=300.0,
+            builder=scenario_ep4_blueprint_3d_raytrace,
         )
     )
     register_scenario(

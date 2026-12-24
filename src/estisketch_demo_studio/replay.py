@@ -4074,6 +4074,37 @@ class DemoReplayController:
                 self.viewport_3d.demo_set_time_of_day(s0 + (s1 - s0) * eu)
             return True
 
+        if kind == "walk_3d":
+            sess = getattr(self.viewport_3d, "_session", None)
+            gl_area = getattr(self.viewport_3d, "_gl_area", None)
+            if sess is not None and self.viewport_3d.is_ready_for_camera():
+                try:
+                    cur = json.loads(sess.get_camera_state_json())
+                except Exception:
+                    cur = {}
+                se = payload.get("start_eye") or cur.get("walk_eye") or [0.0, 0.0, 1.56]
+                ee = payload.get("end_eye") or se
+                sy = float(payload.get("start_yaw", cur.get("walk_yaw_rad", 0.0)))
+                ey = float(payload.get("end_yaw", sy))
+                sp = float(payload.get("start_pitch", cur.get("walk_pitch_rad", 0.0)))
+                ep = float(payload.get("end_pitch", sp))
+                cur["mode"] = "walkthrough"
+                cur["walk_eye"] = [
+                    float(se[i]) + (float(ee[i]) - float(se[i])) * eu for i in range(3)
+                ]
+                cur["walk_yaw_rad"] = sy + (ey - sy) * eu
+                cur["walk_pitch_rad"] = sp + (ep - sp) * eu
+                if "fov_deg" in payload:
+                    cur["fov_deg"] = float(payload["fov_deg"])
+                sess.set_camera_state_json(json.dumps(cur))
+                if gl_area is not None:
+                    gl_area.queue_render()
+            if "sun_start" in payload and "sun_end" in payload:
+                s0 = float(payload["sun_start"])
+                s1 = float(payload["sun_end"])
+                self.viewport_3d.demo_set_time_of_day(s0 + (s1 - s0) * eu)
+            return True
+
         return True
 
     def _end_step(self, step: DemoStep) -> None:
@@ -4482,6 +4513,33 @@ class DemoReplayController:
                 ]
                 if 0 <= idx < len(eyes):
                     return eyes[idx]
+            if name in ("bp_straighten", "bp_calibrate", "bp_apply"):
+                target_lbl = {"bp_straighten": "straighten", "bp_calibrate": "calibrate", "bp_apply": "apply"}[name]
+                bp_list = getattr(lp, "blueprint_list", None) or lp
+                for w in iter_widget_tree(bp_list):
+                    if type(w).__name__ in ("Button", "ToggleButton"):
+                        lbl = _extract_widget_label(w).strip().lower()
+                        if lbl == target_lbl or (target_lbl in lbl and len(lbl) < 20):
+                            return w
+            return None
+        if prefix == "3d_hud":
+            vp = self.viewport_3d
+            if vp is None:
+                return None
+            direct_map = {
+                "orbit": getattr(vp, "_orbit_btn", None),
+                "walk": getattr(vp, "_walk_btn", None),
+                "select": getattr(vp, "_select_btn", None),
+                "paint": getattr(vp, "_paint_btn", None),
+            }
+            low = name.strip().lower()
+            if direct_map.get(low) is not None:
+                return direct_map[low]
+            for w in iter_widget_tree(vp):
+                if type(w).__name__ in ("Button", "ToggleButton", "MenuButton"):
+                    lbl = _extract_widget_label(w).strip().lower()
+                    if lbl == low or (low and low in lbl):
+                        return w
             return None
         if prefix == "prop":
             dock = getattr(self.app, "properties_dock", None)
@@ -5218,6 +5276,348 @@ class DemoReplayController:
                         pass
             self.canvas.queue_draw()
             self._finish_ui_step()
+            return
+
+        if kind == "ui_import_blueprint":
+            bp_path = str(payload.get("path", "") or "").strip()
+            opacity = float(payload.get("opacity", 0.65))
+            if bp_path and Path(bp_path).is_file():
+                bp = self.canvas.import_blueprint(bp_path, start_calibration=False)
+                bp.opacity = max(0.1, min(1.0, opacity))
+                # Fit cleanly around the imported blueprint sheet
+                bw = float(bp.pixel_width) * float(bp.scale_x)
+                bh = float(bp.pixel_height) * float(bp.scale_y)
+                pad = float(payload.get("pad_in", 42.0))
+                self._fit_canvas_bounds((bp.x - pad, bp.y - pad, bp.x + bw + pad, bp.y + bh + pad))
+                dock = getattr(self.app, "properties_dock", None)
+                lp = getattr(self.app, "layers_panel", None) or getattr(dock, "layers_page", None)
+                if lp is not None and hasattr(lp, "refresh_blueprints"):
+                    try:
+                        lp.refresh_blueprints()
+                    except Exception:
+                        pass
+                self.canvas.emit("content-changed")
+                self.canvas.queue_draw()
+            self._finish_ui_step()
+            return
+
+        if kind == "ui_blueprint_straighten_drag":
+            from gi.repository import GLib
+
+            bp = getattr(self.canvas, "straighten_bp", None)
+            c_idx = int(payload.get("corner_index", 0))
+            tgt_px = payload.get("target_px", (0.0, 0.0))
+            dur = max(0.25, float(payload.get("duration_sec", 0.55)))
+            if bp is None or not (0 <= c_idx < len(getattr(self.canvas, "straighten_corners", []))):
+                self._finish_ui_step()
+                return
+            start_px = list(self.canvas.straighten_corners[c_idx])
+            end_px = [float(tgt_px[0]), float(tgt_px[1])]
+            sm = self.canvas._bp_img_to_model(bp, start_px[0], start_px[1])
+            em = self.canvas._bp_img_to_model(bp, end_px[0], end_px[1])
+            sx, sy = actor.model_to_window(sm[0], sm[1])
+            ex, ey = actor.model_to_window(em[0], em[1])
+
+            def _start_drag_anim() -> None:
+                t_start = time.monotonic()
+
+                def _tick_drag() -> bool:
+                    frac = min(1.0, (time.monotonic() - t_start) / dur)
+                    ef = ease_in_out(frac)
+                    cx = start_px[0] + (end_px[0] - start_px[0]) * ef
+                    cy = start_px[1] + (end_px[1] - start_px[1]) * ef
+                    self.canvas.straighten_corners[c_idx] = [cx, cy]
+                    actor.state.x = sx + (ex - sx) * ef
+                    actor.state.y = sy + (ey - sy) * ef
+                    actor.state.pressed = frac < 0.96
+                    actor._queue_redraw()
+                    self.canvas.queue_draw()
+                    if frac >= 1.0:
+                        actor.state.pressed = False
+                        actor._queue_redraw()
+                        self._finish_ui_step()
+                        return False
+                    return True
+
+                GLib.timeout_add(16, _tick_drag)
+
+            actor.move_to_point(sx, sy, duration_sec=0.34, emit_canvas_motion=True, on_done=_start_drag_anim)
+            return
+
+        if kind == "ui_blueprint_apply_straighten":
+            btn = self._resolve_ui_widget("layers:bp_apply")
+            def _do_apply() -> None:
+                if getattr(self.canvas, "straighten_bp", None) is not None:
+                    self.canvas.apply_straighten()
+                if payload.get("refit", True) and getattr(self.canvas, "blueprints", None):
+                    bp = self.canvas.blueprints[-1]
+                    bw = float(bp.pixel_width) * float(bp.scale_x)
+                    bh = float(bp.pixel_height) * float(bp.scale_y)
+                    pad = float(payload.get("pad_in", 42.0))
+                    self._fit_canvas_bounds((bp.x - pad, bp.y - pad, bp.x + bw + pad, bp.y + bh + pad))
+                self.canvas.queue_draw()
+                self._finish_ui_step()
+
+            if btn is not None:
+                actor.click_widget(btn, move_duration=0.38, hold_ms=160, on_done=_do_apply)
+            else:
+                _do_apply()
+            return
+
+        if kind == "ui_blueprint_click_px":
+            bps = list(getattr(self.canvas, "blueprints", []) or [])
+            if not bps:
+                self._finish_ui_step()
+                return
+            bp = bps[-1]
+            px, py = float(payload.get("px", 0.0)), float(payload.get("py", 0.0))
+            mx, my = self.canvas._bp_img_to_model(bp, px, py)
+            self._cursor_model = (mx, my)
+            actor.click_canvas(
+                mx,
+                my,
+                n_press=int(payload.get("n_press", 1)),
+                move_duration=float(payload.get("move_duration", 0.42)),
+                on_done=self._finish_ui_step,
+            )
+            return
+
+        if kind == "ui_3d_set_camera_state":
+            from gi.repository import GLib
+
+            vp = self.viewport_3d
+            cam_state = payload.get("camera_state")
+            tod = payload.get("time_of_day")
+            if "hide_roofs_and_ceilings" in payload:
+                hide_rc = bool(payload["hide_roofs_and_ceilings"])
+                vp.demo_set_auto_hide_roofs(hide_rc)
+                vp.demo_set_roofs_visible(not hide_rc)
+                if hide_rc:
+                    level_ids = getattr(vp, "_level_ids", None) or []
+                    if len(level_ids) > 1:
+                        vp.demo_set_dollhouse_level(level_ids[-1])
+                else:
+                    vp.demo_set_dollhouse_level(None)
+            elif "roofs_visible" in payload:
+                rv = bool(payload["roofs_visible"])
+                vp.demo_set_roofs_visible(rv)
+                vp.demo_set_auto_hide_roofs(not rv)
+                if rv:
+                    vp.demo_set_dollhouse_level(None)
+            if "hide_ceilings" in payload:
+                hc = bool(payload["hide_ceilings"])
+                vp.demo_set_auto_hide_roofs(hc)
+                if hc:
+                    level_ids = getattr(vp, "_level_ids", None) or []
+                    active_lvl = getattr(self.canvas, "active_level_id", None)
+                    tgt = active_lvl if active_lvl and active_lvl in level_ids else (level_ids[1] if len(level_ids) > 1 else None)
+                    if tgt:
+                        vp.demo_set_dollhouse_level(tgt)
+                else:
+                    vp.demo_set_dollhouse_level(None)
+            if tod is not None:
+                vp.demo_set_time_of_day(float(tod))
+            if hasattr(vp, "sync_from_canvas"):
+                try:
+                    vp.sync_from_canvas()
+                except Exception:
+                    pass
+            if isinstance(cam_state, dict):
+                mode = str(cam_state.get("mode", "orbit")).lower()
+                if hasattr(vp, "set_interaction_mode"):
+                    vp.set_interaction_mode("walk" if "walk" in mode else "orbit")
+                retries = {"n": 0}
+
+                def _apply_cam() -> bool:
+                    sess = getattr(vp, "_session", None)
+                    if sess is None or not vp.is_ready_for_camera():
+                        retries["n"] += 1
+                        if retries["n"] < 25:
+                            return True
+                        self._finish_ui_step()
+                        return False
+                    sess.set_camera_state_json(json.dumps(cam_state))
+                    if tod is not None:
+                        sess.set_time_of_day(float(tod))
+                    gl_area = getattr(vp, "_gl_area", None)
+                    if gl_area is not None:
+                        gl_area.queue_render()
+                    self._finish_ui_step()
+                    return False
+
+                if _apply_cam():
+                    GLib.timeout_add(60, _apply_cam)
+                return
+            self._finish_ui_step()
+            return
+
+        if kind == "ui_3d_click_hud":
+            btn = self._resolve_ui_widget(f"3d_hud:{payload.get('button', '')}")
+            if btn is not None:
+                actor.click_widget(
+                    btn,
+                    move_duration=float(payload.get("move_duration", 0.36)),
+                    hold_ms=int(payload.get("hold_ms", 160)),
+                    on_done=self._finish_ui_step,
+                )
+            else:
+                self._finish_ui_step()
+            return
+
+        if kind == "ui_3d_set_sun_time":
+            from gi.repository import GLib
+
+            vp = self.viewport_3d
+            scale = getattr(vp, "_sun_scale", None)
+            start_h = float(scale.get_value()) if scale is not None else 13.5
+            end_h = float(payload.get("target_hour", 10.2))
+            dur = max(0.3, float(payload.get("duration_sec", 1.8)))
+            t0 = time.monotonic()
+
+            def _tick_sun() -> bool:
+                frac = min(1.0, (time.monotonic() - t0) / dur)
+                ef = ease_in_out(frac)
+                vp.demo_set_time_of_day(start_h + (end_h - start_h) * ef)
+                if frac >= 1.0:
+                    self._finish_ui_step()
+                    return False
+                return True
+
+            GLib.timeout_add(20, _tick_sun)
+            return
+
+        if kind == "ui_open_summary_panel":
+            from gi.repository import GLib
+
+            if hasattr(self.app, "on_project_summary"):
+                self.app.on_project_summary(None, None)
+            GLib.timeout_add(
+                int(payload.get("settle_ms", 350)),
+                lambda: (self._finish_ui_step(), False)[1],
+            )
+            return
+
+        if kind == "ui_photo_render_configure_and_run":
+            from gi.repository import GLib
+
+            res_idx = int(payload.get("resolution_index", 2))
+            samp_idx = int(payload.get("samples_index", 1))
+            map_idx = int(payload.get("mapper_index", 0))
+            ev_val = float(payload.get("exposure_ev", 0.5))
+            retries = {"n": 0}
+
+            def _try_photo_dlg() -> bool:
+                dlg = self._resolve_active_dialog("Render Image")
+                if dlg is None:
+                    retries["n"] += 1
+                    if retries["n"] < 25:
+                        return True
+                    self._finish_ui_step()
+                    return False
+
+                def _step_ev() -> None:
+                    ev_scale = getattr(dlg, "_ev_scale", None)
+                    def _step_render() -> None:
+                        rbtn = getattr(dlg, "_render_btn", None)
+                        if rbtn is not None:
+                            actor.click_widget(rbtn, move_duration=0.38, hold_ms=160, on_done=self._finish_ui_step)
+                        else:
+                            self._finish_ui_step()
+
+                    if ev_scale is not None:
+                        actor.move_to_widget(
+                            ev_scale,
+                            duration_sec=0.34,
+                            on_done=lambda: (
+                                ev_scale.set_value(ev_val),
+                                GLib.timeout_add(260, lambda: (_step_render(), False)[1]),
+                            ),
+                        )
+                    else:
+                        _step_render()
+
+                def _step_mapper() -> None:
+                    mc = getattr(dlg, "_mapper_combo", None)
+                    if mc is not None:
+                        actor.move_to_widget(
+                            mc,
+                            duration_sec=0.34,
+                            on_done=lambda: (
+                                mc.set_selected(1 if map_idx == 0 else 0),
+                                GLib.timeout_add(
+                                    420,
+                                    lambda: (
+                                        mc.set_selected(map_idx),
+                                        GLib.timeout_add(260, lambda: (_step_ev(), False)[1]),
+                                        False,
+                                    )[2],
+                                ),
+                            ),
+                        )
+                    else:
+                        _step_ev()
+
+                def _step_samples() -> None:
+                    sc = getattr(dlg, "_samples_combo", None)
+                    if sc is not None:
+                        actor.move_to_widget(
+                            sc,
+                            duration_sec=0.34,
+                            on_done=lambda: (
+                                sc.set_selected(samp_idx),
+                                GLib.timeout_add(260, lambda: (_step_mapper(), False)[1]),
+                            ),
+                        )
+                    else:
+                        _step_mapper()
+
+                rc = getattr(dlg, "_res_combo", None)
+                if rc is not None:
+                    actor.move_to_widget(
+                        rc,
+                        duration_sec=0.34,
+                        on_done=lambda: (
+                            rc.set_selected(res_idx),
+                            GLib.timeout_add(260, lambda: (_step_samples(), False)[1]),
+                        ),
+                    )
+                else:
+                    _step_samples()
+                return False
+
+            if _try_photo_dlg():
+                GLib.timeout_add(60, _try_photo_dlg)
+            return
+
+        if kind == "ui_photo_render_save":
+            from gi.repository import GLib
+            from EstiSketch import image_export
+
+            save_path = Path(str(payload.get("path", "") or ""))
+            dlg = self._resolve_active_dialog("Render Image")
+            if dlg is None:
+                self._finish_ui_step()
+                return
+            sbtn = getattr(dlg, "_save_btn", None)
+
+            def _do_save() -> None:
+                rgba = getattr(dlg, "_latest_rgba", b"")
+                sz = getattr(dlg, "_latest_size", (0, 0))
+                if rgba and sz[0] > 0 and sz[1] > 0 and str(save_path):
+                    save_path.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        written = image_export.write_image_from_rgba(save_path, sz[0], sz[1], rgba)
+                        lbl = getattr(dlg, "_status_label", None)
+                        if lbl is not None:
+                            lbl.set_text(f"Saved {save_path.name} ({written // 1024} KB)")
+                    except Exception as exc:
+                        print(f"[demo-replay] ui_photo_render_save warning: {exc}")
+                GLib.timeout_add(300, lambda: (self._finish_ui_step(), False)[1])
+
+            if sbtn is not None:
+                actor.move_to_widget(sbtn, duration_sec=0.36, on_done=_do_save)
+            else:
+                _do_save()
             return
 
         if kind == "ui_set_spin":

@@ -1,0 +1,76 @@
+{
+  "interior": {
+    "camera_state": {
+      "mode": "orbit",
+      "target": [
+        1.55,
+        0.0,
+        1.15
+      ],
+      "yaw_rad": -0.72,
+      "pitch_rad": 0.78,
+      "distance_m": 13.6,
+      "walk_eye": [
+        -1.25,
+        -1.65,
+        1.52
+      ],
+      "walk_yaw_rad": 0.3,
+      "walk_pitch_rad": -0.04,
+      "fov_deg": 48.0
+    },
+    "time_of_day": 10.5,
+    "exposure_ev": 0.15,
+    "tone_mapper": "aces",
+    "hide_roofs_and_ceilings": true
+  },
+  "exterior": {
+    "camera_state": {
+      "mode": "orbit",
+      "target": [
+        1.8,
+        0.0,
+        1.65
+      ],
+      "yaw_rad": 0.52,
+      "pitch_rad": 0.24,
+      "distance_m": 14.5,
+      "walk_eye": [
+        12.0,
+        -8.0,
+        1.7
+      ],
+      "walk_yaw_rad": 2.4,
+      "walk_pitch_rad": -0.05,
+      "fov_deg": 45.0
+    },
+    "time_of_day": 15.8,
+    "exposure_ev": 0.05,
+    "tone_mapper": "aces"
+  },
+  "walk_path": {
+    "start_eye": [
+      -1.35,
+      -1.75,
+      1.56
+    ],
+    "start_yaw": 0.3,
+    "start_pitch": -0.04,
+    "mid_eye": [
+      2.25,
+      -0.35,
+      1.56
+    ],
+    "mid_yaw": 0.08,
+    "mid_pitch": -0.03,
+    "end_eye": [
+      4.95,
+      0.2,
+      1.56
+    ],
+    "end_yaw": -0.25,
+    "end_pitch": -0.04,
+    "fov_deg": 56.0
+  },
+  "opengl_ref_ready": true
+}

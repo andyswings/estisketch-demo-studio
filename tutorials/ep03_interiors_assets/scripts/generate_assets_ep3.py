@@ -262,19 +262,20 @@ def generate_lower_third(out_path: Path, eyebrow: str, title: str) -> None:
 
 
 def generate_end_card(out_path: Path) -> None:
-    """Render 1920x1080 Episode 3 end card teasing Episode 4 using shared builder."""
+    """Render 1920x1080 Episode 3 end card featuring Episode 4's native raytrace render."""
+    preview_path = ASSETS_DIR / "ep04_preview_still.png"
     render_episode_end_card(
         out_path,
         next_ep_number=4,
-        next_ep_title="Blueprint Tracing, Live 3D & Photorealistic Raytracing",
-        next_ep_short_title="Blueprints, Live 3D & Raytracing",
+        next_ep_title="Blueprint Tracing, Live 3D & Native Raytracing",
+        next_ep_short_title="Blueprints, Walkthroughs & Rust Raytracing",
         highlights=(
-            "Import & Calibrate PDF / Image Blueprints",
-            "Trace Walls, Doors & Rooms Over Underlays",
-            "Live 3D Lighting, Sun Angle & Walkthroughs",
-            "Photorealistic Raytracing & Final Renders",
+            "Import, Straighten & Calibrate Blueprints",
+            "Split 2D/3D Orbit & First-Person Walkthroughs",
+            "Live Project Summary & Instant 3D Sync",
+            "Native Rust Path Tracer (estisketch_3d_rt)",
         ),
-        preview_image_path=None,
+        preview_image_path=preview_path if preview_path.is_file() else None,
     )
 
 

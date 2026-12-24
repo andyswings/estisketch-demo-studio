@@ -1,0 +1,223 @@
+{
+  "raw_video": "/home/andrew/Documents/Python_Projects/estisketch-demo-studio/tutorials/ep04_blueprint_3d_raytrace/raw/ep04_raw.mp4",
+  "raw_duration_sec": 101.783,
+  "total_timeline_sec": 124.26,
+  "end_card_start_sec": 113.26,
+  "end_card_duration_sec": 11.0,
+  "title_card_duration_sec": 6.0,
+  "segments": [
+    {
+      "label": "Opener Hook (2D -> Live 3D Cutaway)",
+      "src_start": 0.0,
+      "src_end": 11.689,
+      "speed": 1.0,
+      "tl_start": 0.0,
+      "tl_end": 11.689,
+      "tl_dur": 11.689
+    },
+    {
+      "label": "Blueprint Import, Straighten & Calibrate (1x)",
+      "src_start": 11.689,
+      "src_end": 31.549,
+      "speed": 1.0,
+      "tl_start": 11.689,
+      "tl_end": 31.549,
+      "tl_dur": 19.86
+    },
+    {
+      "label": "Blueprint Wall Tracing (1.5x)",
+      "src_start": 31.549,
+      "src_end": 36.514,
+      "speed": 1.5,
+      "tl_start": 31.549,
+      "tl_end": 34.859,
+      "tl_dur": 3.31
+    },
+    {
+      "label": "Blueprint Finish (1x)",
+      "src_start": 36.514,
+      "src_end": 39.272,
+      "speed": 1.0,
+      "tl_start": 34.859,
+      "tl_end": 37.617,
+      "tl_dur": 2.758
+    },
+    {
+      "label": "Split 2D/3D, Dollhouse Orbit, Walkthrough & Sync (1x)",
+      "src_start": 39.272,
+      "src_end": 70.067,
+      "speed": 1.0,
+      "tl_start": 37.617,
+      "tl_end": 68.412,
+      "tl_dur": 30.795
+    },
+    {
+      "label": "Project Summary Panel (1x)",
+      "src_start": 70.067,
+      "src_end": 77.31,
+      "speed": 1.0,
+      "tl_start": 68.412,
+      "tl_end": 75.655,
+      "tl_dur": 7.243
+    },
+    {
+      "label": "Sun Angle & PhotoRender Config (1x)",
+      "src_start": 77.31,
+      "src_end": 89.238,
+      "speed": 1.0,
+      "tl_start": 75.655,
+      "tl_end": 87.583,
+      "tl_dur": 11.928
+    },
+    {
+      "label": "Live Progressive Raytrace Pass (1.0x)",
+      "src_start": 89.238,
+      "src_end": 100.665,
+      "speed": 1.0,
+      "tl_start": 87.583,
+      "tl_end": 99.01,
+      "tl_dur": 11.427
+    },
+    {
+      "label": "Save Rendered Image (1x)",
+      "src_start": 100.665,
+      "src_end": 101.165,
+      "speed": 1.0,
+      "tl_start": 99.01,
+      "tl_end": 99.51,
+      "tl_dur": 0.5
+    }
+  ],
+  "stills": [
+    {
+      "file": "raytrace_final_interior.png",
+      "title": "Hook Raytrace Reveal",
+      "start_sec": 6.4,
+      "duration_sec": 5.189,
+      "fade_in": 0.9,
+      "fade_out": 0.5
+    },
+    {
+      "file": "raytrace_final_interior.png",
+      "title": "Final Raytrace \u2014 Interior Cutaway",
+      "start_sec": 99.31,
+      "duration_sec": 5.2,
+      "fade_in": 0.7,
+      "fade_out": 0.4
+    },
+    {
+      "file": "raytrace_final_exterior.png",
+      "title": "Final Raytrace \u2014 Exterior Golden Hour",
+      "start_sec": 104.56,
+      "duration_sec": 4.4,
+      "fade_in": 0.5,
+      "fade_out": 0.4
+    },
+    {
+      "file": "opengl_vs_raytrace_card.png",
+      "title": "OpenGL vs Native Rust Raytracer",
+      "start_sec": 109.01,
+      "duration_sec": 4.2,
+      "fade_in": 0.4,
+      "fade_out": 0.4
+    }
+  ],
+  "lower_thirds": [
+    {
+      "file": "lt_01_blueprint_straighten.png",
+      "title": "Blueprint Tracing",
+      "start_sec": 12.29,
+      "duration_sec": 4.8
+    },
+    {
+      "file": "lt_02_split_walkthrough.png",
+      "title": "Split 2D/3D & Walkthroughs",
+      "start_sec": 38.22,
+      "duration_sec": 4.8
+    },
+    {
+      "file": "lt_03_summary_panel.png",
+      "title": "Summary Panel",
+      "start_sec": 68.91,
+      "duration_sec": 4.2
+    },
+    {
+      "file": "lt_04_native_raytracer.png",
+      "title": "Native Rust Raytracer",
+      "start_sec": 76.25,
+      "duration_sec": 4.8
+    }
+  ],
+  "voiceover_cues": [
+    {
+      "start_sec": 0.7,
+      "text": "Welcome back to EstiSketch! In Episode 4, we'll straighten a tilted blueprint, walk through live 3D, and render photorealistic images with our native Rust raytracer."
+    },
+    {
+      "start_sec": 12.29,
+      "text": "Import your tilted blueprint right from the Layers panel. Click Straighten, drag the four corner handles onto the sheet crosshairs, and hit Apply to level it flat."
+    },
+    {
+      "start_sec": 27.49,
+      "text": "Now click Calibrate, mark the twenty-four foot exterior wall, enter twenty-four feet, and trace crisp walls straight over the scan."
+    },
+    {
+      "start_sec": 38.22,
+      "text": "Switch to Split 2D and 3D view. In Dollhouse orbit mode, you can inspect the curved sunroom and every interior room at once."
+    },
+    {
+      "start_sec": 48.22,
+      "text": "Click Walk to enter first-person mode with full roofs and ceilings, gliding straight through the great room into the curved bay sunroom."
+    },
+    {
+      "start_sec": 62.62,
+      "text": "Since 2D and 3D stay live-synced, swapping the great room floor to herringbone updates instantly on the right."
+    },
+    {
+      "start_sec": 68.91,
+      "text": "Open Project Summary anytime for live room square footage, wall lengths, and counts."
+    },
+    {
+      "start_sec": 76.25,
+      "text": "Finally, dial in daylight, open Render from the 3D toolbar, choose 720p HD, 128 samples, and ACES Filmic tone mapping, then click Render to watch the native Rust path tracer progressively refine every tile."
+    },
+    {
+      "start_sec": 99.71,
+      "text": "Here are the finished 128-sample renders\u2014interior cutaway and golden-hour exterior\u2014compared directly against the real-time OpenGL viewport."
+    },
+    {
+      "start_sec": 113.86,
+      "text": "Thanks for watching! Next in Episode 5: exporting, Blender GLB workflows, MCP automation, and custom add-ons. Subscribe so you don't miss it."
+    }
+  ],
+  "music_duck_keyframes": [
+    {
+      "t": 0.0,
+      "v": 0.25
+    },
+    {
+      "t": 0.9,
+      "v": 0.11
+    },
+    {
+      "t": 98.71,
+      "v": 0.11
+    },
+    {
+      "t": 99.31,
+      "v": 0.16
+    },
+    {
+      "t": 113.26,
+      "v": 0.24
+    },
+    {
+      "t": 120.66,
+      "v": 0.26
+    },
+    {
+      "t": 124.26,
+      "v": 0.0
+    }
+  ]
+}

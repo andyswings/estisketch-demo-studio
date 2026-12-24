@@ -1,0 +1,82 @@
+[
+  {
+    "index": 0,
+    "start_sec": 0.7,
+    "end_sec": 10.04,
+    "duration_sec": 9.34,
+    "engine": "edge-tts",
+    "text": "Welcome back to EstiSketch! In Episode 4, we'll straighten a tilted blueprint, walk through live 3D, and render photorealistic images with our native Rust raytracer."
+  },
+  {
+    "index": 1,
+    "start_sec": 12.29,
+    "end_sec": 20.69,
+    "duration_sec": 8.4,
+    "engine": "edge-tts",
+    "text": "Import your tilted blueprint right from the Layers panel. Click Straighten, drag the four corner handles onto the sheet crosshairs, and hit Apply to level it flat."
+  },
+  {
+    "index": 2,
+    "start_sec": 27.49,
+    "end_sec": 34.69,
+    "duration_sec": 7.2,
+    "engine": "edge-tts",
+    "text": "Now click Calibrate, mark the twenty-four foot exterior wall, enter twenty-four feet, and trace crisp walls straight over the scan."
+  },
+  {
+    "index": 3,
+    "start_sec": 38.22,
+    "end_sec": 45.92,
+    "duration_sec": 7.7,
+    "engine": "edge-tts",
+    "text": "Switch to Split 2D and 3D view. In Dollhouse orbit mode, you can inspect the curved sunroom and every interior room at once."
+  },
+  {
+    "index": 4,
+    "start_sec": 48.22,
+    "end_sec": 54.99,
+    "duration_sec": 6.77,
+    "engine": "edge-tts",
+    "text": "Click Walk to enter first-person mode with full roofs and ceilings, gliding straight through the great room into the curved bay sunroom."
+  },
+  {
+    "index": 5,
+    "start_sec": 62.62,
+    "end_sec": 68.54,
+    "duration_sec": 5.92,
+    "engine": "edge-tts",
+    "text": "Since 2D and 3D stay live-synced, swapping the great room floor to herringbone updates instantly on the right."
+  },
+  {
+    "index": 6,
+    "start_sec": 68.91,
+    "end_sec": 74.0,
+    "duration_sec": 5.09,
+    "engine": "edge-tts",
+    "text": "Open Project Summary anytime for live room square footage, wall lengths, and counts."
+  },
+  {
+    "index": 7,
+    "start_sec": 76.25,
+    "end_sec": 90.31,
+    "duration_sec": 14.06,
+    "engine": "edge-tts",
+    "text": "Finally, dial in daylight, open Render from the 3D toolbar, choose 720p HD, 128 samples, and ACES Filmic tone mapping, then click Render to watch the native Rust path tracer progressively refine every tile."
+  },
+  {
+    "index": 8,
+    "start_sec": 99.71,
+    "end_sec": 108.35,
+    "duration_sec": 8.64,
+    "engine": "edge-tts",
+    "text": "Here are the finished 128-sample renders\u2014interior cutaway and golden-hour exterior\u2014compared directly against the real-time OpenGL viewport."
+  },
+  {
+    "index": 9,
+    "start_sec": 113.86,
+    "end_sec": 123.44,
+    "duration_sec": 9.58,
+    "engine": "edge-tts",
+    "text": "Thanks for watching! Next in Episode 5: exporting, Blender GLB workflows, MCP automation, and custom add-ons. Subscribe so you don't miss it."
+  }
+]

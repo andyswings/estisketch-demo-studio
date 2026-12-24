@@ -253,3 +253,39 @@ def test_ep3_interiors_assets_registered_and_valid() -> None:
     assert enter_3d_steps[1].payload.get("hide_ceilings") is True
     assert enter_3d_steps[2].payload.get("hide_roofs_and_ceilings") is True
 
+
+def test_ep4_blueprint_3d_raytrace_registered_and_valid() -> None:
+    """Episode 4 core tutorial is registered, non-Pro, and covers required beats."""
+    from pathlib import Path
+    from estisketch_demo_studio.scenarios import scenario_ep4_blueprint_3d_raytrace
+
+    sc = get_scenario("scenario_ep4_blueprint_3d_raytrace")
+    assert sc.requires_pro is False
+    assert sc.category == "core_tutorial"
+
+    ep4_plan = ESTISKETCH_ROOT / sc.plan_rel_path
+    if not ep4_plan.is_file():
+        pytest.skip("Ep 4 demo plan missing")
+
+    snap = replay.load_demo_snapshot(ep4_plan)
+    choreo = scenario_ep4_blueprint_3d_raytrace(snap)
+    errors = validate_scenario_steps(choreo)
+    assert errors == []
+
+    phases = {s.phase for s in choreo.steps}
+    assert len(phases) == 5
+
+    kinds = {s.kind for s in choreo.steps}
+    assert "ui_import_blueprint" in kinds
+    assert "ui_blueprint_straighten_drag" in kinds
+    assert "ui_blueprint_apply_straighten" in kinds
+    assert "walk_3d" in kinds
+    assert "ui_open_summary_panel" in kinds
+    assert "ui_photo_render_configure_and_run" in kinds
+    assert "ui_photo_render_save" in kinds
+
+    bp_steps = [s for s in choreo.steps if s.kind == "ui_import_blueprint"]
+    assert len(bp_steps) == 1
+    assert Path(str(bp_steps[0].payload["path"])).is_file()
+
+
